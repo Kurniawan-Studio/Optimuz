@@ -28,7 +28,8 @@ di menu **Lainnya** — tidak ada yang dihilangkan.
 
 Panduan singkat tujuh langkah bisa diputar ulang dari tombol **Panduan** di
 halaman Mulai atau ikon bantuan di header. Panduan menyorot kontrol yang
-dimaksud dan berpindah sendiri; bisa dijeda, dilewati, atau diulang kapan saja.
+dimaksud dan berpindah sendiri tanpa menggulir halaman; bisa dijeda, dilewati,
+atau diulang kapan saja.
 
 ---
 

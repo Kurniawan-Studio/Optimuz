@@ -2,8 +2,9 @@
  * Guided tour — seven steps that actually move the user through the app.
  *
  * Instead of a static card the user has to read, every step navigates to the
- * real screen, scrolls the relevant control into view and surrounds it with an
- * animated spotlight. The small tooltip only says what to do there.
+ * real screen and surrounds the visible control with an animated spotlight.
+ * The page is never scrolled for the user: on small screens the card docks at
+ * the bottom and the ring uses only the space above it.
  *
  * The user can still press Lanjut/Sebelumnya or the arrow keys, but the tour
  * itself is what brings them to each feature.
@@ -134,13 +135,28 @@ function sleep(ms) {
 
 function firstMatch(selector) {
   if (!selector) return null;
+  let fallback = null;
   for (const part of selector.split(',')) {
     const s = part.trim();
     if (!s) continue;
-    const el = document.querySelector(s);
-    if (el) return el;
+    for (const el of document.querySelectorAll(s)) {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (!fallback) fallback = el;
+
+      // Prefer a control the user can actually see. The tour never scrolls,
+      // so an off-screen element would make the spotlight useless.
+      const visibleTop = Math.max(r.top, 0);
+      const visibleBottom = Math.min(r.bottom, window.innerHeight);
+      const visibleLeft = Math.max(r.left, 0);
+      const visibleRight = Math.min(r.right, window.innerWidth);
+      const visibleH = Math.max(0, visibleBottom - visibleTop);
+      const visibleW = Math.max(0, visibleRight - visibleLeft);
+      if (visibleH >= Math.min(24, r.height * 0.4)
+        && visibleW >= Math.min(24, r.width * 0.4)) return el;
+    }
   }
-  return null;
+  return fallback;
 }
 
 async function waitForTarget(selector, ms = 1800) {
@@ -180,54 +196,66 @@ function placeSpotlight(target) {
   if (spot.left + spot.width > vw - 8) spot.left = vw - 8 - spot.width;
   if (spot.top + spot.height > vh - 8) spot.top = vh - 8 - spot.height;
 
+  const tip = overlay.panel;
+  tip.style.visibility = 'hidden';
+  tip.style.display = 'flex';
+  const tr = tip.getBoundingClientRect();
+  const tw = tr.width || 360;
+  const th = tr.height || 220;
+  const gap = 14;
+  const margin = 12;
+  const minRing = 40;
+
+  let left = spot.left;
+  let top = spot.top + spot.height + gap;
+  let placement = 'bottom';
+  const narrow = vw <= 560 || tw > vw - margin * 2 - 40;
+
+  if (narrow) {
+    // On a phone there is no room beside the target. Dock the card at the
+    // bottom and give the ring only the space above it, so the highlighted
+    // feature is never covered and the page does not need to scroll.
+    placement = 'bottom';
+    top = vh - th - margin;
+    left = spot.left;
+    const safeBottom = top - gap;
+    if (spot.top + spot.height > safeBottom) {
+      spot.top = Math.min(spot.top, Math.max(8, safeBottom - minRing));
+      spot.height = clamp(safeBottom - spot.top, minRing, vh - 16);
+    }
+  } else if (top + th > vh - margin) {
+    top = spot.top - th - gap;
+    placement = 'top';
+    if (top < margin) {
+      if (spot.left + spot.width + gap + tw < vw - margin) {
+        left = spot.left + spot.width + gap;
+        top = spot.top;
+        placement = 'right';
+      } else if (spot.left - gap - tw > margin) {
+        left = spot.left - gap - tw;
+        top = spot.top;
+        placement = 'left';
+      } else {
+        top = clamp(vh - th - margin, margin, vh - th - margin);
+        placement = 'bottom';
+        const safeBottom = top - gap;
+        if (spot.top + spot.height > safeBottom) {
+          spot.top = Math.min(spot.top, Math.max(8, safeBottom - minRing));
+          spot.height = clamp(safeBottom - spot.top, minRing, vh - 16);
+        }
+      }
+    }
+  }
+
+  left = clamp(left, margin, vw - tw - margin);
+  top = clamp(top, margin, Math.max(margin, vh - th - margin));
+
   const ring = overlay.ring;
   ring.style.top = `${spot.top}px`;
   ring.style.left = `${spot.left}px`;
   ring.style.width = `${spot.width}px`;
   ring.style.height = `${spot.height}px`;
   ring.style.opacity = '1';
-
-  placeTooltip(spot, vw, vh);
-}
-
-function placeTooltip(spot, vw, vh) {
-  if (!overlay) return;
-  const tip = overlay.panel;
-  const gap = 14;
-  const margin = 12;
-
-  // Measure first so the tooltip never leaves the viewport.
-  tip.style.visibility = 'hidden';
-  tip.style.display = 'flex';
-  const tr = tip.getBoundingClientRect();
-  const tw = tr.width || 360;
-  const th = tr.height || 220;
-
-  let left = spot.left;
-  let top = spot.top + spot.height + gap;
-  let placement = 'bottom';
-
-  if (top + th > vh - margin) {
-    top = spot.top - th - gap;
-    placement = 'top';
-  }
-  if (top < margin) {
-    if (spot.left + spot.width + gap + tw < vw - margin) {
-      left = spot.left + spot.width + gap;
-      top = spot.top;
-      placement = 'right';
-    } else if (spot.left - gap - tw > margin) {
-      left = spot.left - gap - tw;
-      top = spot.top;
-      placement = 'left';
-    } else {
-      top = clamp(vh - th - margin, margin, vh - th - margin);
-      placement = 'bottom';
-    }
-  }
-
-  left = clamp(left, margin, vw - tw - margin);
-  top = clamp(top, margin, vh - th - margin);
 
   tip.dataset.placement = placement;
   tip.style.left = `${left}px`;
@@ -342,20 +370,7 @@ async function animateToStep(step, my) {
   const target = await waitForTarget(step.target, 2200);
   if (my !== token || !overlay) return;
 
-  try {
-    target.scrollIntoView({
-      block: 'center',
-      inline: 'nearest',
-      behavior: reduceMotion() ? 'auto' : 'smooth',
-    });
-  } catch {
-    // Older browsers may not support smooth scrolling; the spotlight is
-    // still placed correctly.
-  }
-
-  await sleep(reduceMotion() ? 20 : 200);
-  if (my !== token || !overlay) return;
-
+  // Deliberately no scrollIntoView: the guide moves itself, never the page.
   placeSpotlight(target);
   overlay.panel.setAttribute('data-moving', '0');
   focusTitle();

@@ -1002,6 +1002,50 @@ hr { border: 0; border-top: 1px solid var(--border); margin: var(--s-5) 0; }
   .simple-step__body { flex-basis: calc(100% - 44px); }
   .simple-step .btn { width: 100%; }
   .advanced__hint { display: none; }
+
+  /* Tables become labelled cards on a phone. Nothing important is pushed
+     into a sideways scroll area, and action buttons always stay visible. */
+  .tablewrap { overflow: visible; border: 0; border-radius: 0; background: transparent; }
+  .table, .table tbody, .table tr, .table td { display: block; width: 100%; }
+  .table thead {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .table tbody tr {
+    border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--surface); padding: var(--s-3); margin-bottom: var(--s-2);
+  }
+  .table tbody tr:hover { background: var(--surface); }
+  .table th, .table td { padding: 0; border: 0; }
+  .table td {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: var(--s-3); padding: 6px 0; min-width: 0; overflow-wrap: anywhere;
+  }
+  .table td + td { border-top: 1px solid var(--border); }
+  .table td::before {
+    content: attr(data-label);
+    flex: 0 0 38%; min-width: 0;
+    color: var(--text-2); font-size: 11px; font-weight: 650;
+    letter-spacing: .04em; text-transform: uppercase; padding-top: 2px;
+  }
+  .table td > * { min-width: 0; max-width: 62%; }
+  .table td.num { text-align: right; }
+  .table td.num::before { text-align: left; }
+  .table td.table__actions { justify-content: flex-start; }
+  .table .row-actions { flex-wrap: wrap; justify-content: flex-start; max-width: 62%; }
+  .table__empty { padding: 0; }
+  .table__empty td { display: block; padding: var(--s-4); text-align: center; color: var(--text-2); }
+  .table__empty td::before { display: none; }
+
+  /* Filter segments wrap instead of running off the right edge. */
+  .segmented { display: flex; flex-wrap: wrap; max-width: 100%; }
+  .segmented button { flex: 1 1 auto; }
+
+  /* List rows give their actions a full-width second line instead of
+     squeezing the name and metadata into an ellipsis. */
+  .list__item { flex-wrap: wrap; align-items: flex-start; }
+  .list__main { flex: 1 1 100%; }
+  .list__end { flex: 0 0 100%; justify-content: flex-end; }
 }
 
 /* ---------- 24. Print --------------------------------------------------- */

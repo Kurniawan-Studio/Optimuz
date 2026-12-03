@@ -362,7 +362,10 @@ export function table({
       });
       columns.forEach((c) => {
         const content = c.render ? c.render(row, i) : row[c.key];
-        const td = h(`td${c.num ? '.num' : ''}`, { class: c.cls || undefined });
+        const td = h(`td${c.num ? '.num' : ''}`, {
+          class: [c.cls, c.cls === 'row-actions' ? 'table__actions' : null],
+          dataset: { label: c.label },
+        });
         if (content instanceof Node) td.appendChild(content);
         else td.textContent = content === null || content === undefined || content === '' ? '—' : String(content);
         tr.appendChild(td);

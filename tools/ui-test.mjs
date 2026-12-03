@@ -792,18 +792,23 @@ test('tutorial tujuh langkah dapat diputar ulang', async (t) => {
   t.equal(opened.count, 7, 'tujuh langkah');
   t.ok(opened.hasDialog, 'dialog tutorial terbuka');
 
-  // Walk forward through all seven steps.
+  // Walk forward through all seven steps. The guide may navigate between
+  // screens, but it must never move the page under the user.
+  const scrolls = [];
   for (let i = 0; i < 7; i += 1) {
-    const label = await t.eval(() => {
+    const state = await t.eval(() => {
       const btn = Array.from(document.querySelectorAll('.tut button'))
         .find((b) => /berikutnya|lanjut|selesai/i.test(b.textContent));
-      if (!btn) return null;
-      const text = btn.textContent.trim();
+      if (!btn) return { label: null, scrollY: window.scrollY };
+      const label = btn.textContent.trim();
       btn.click();
-      return text;
+      return { label, scrollY: window.scrollY };
     });
-    t.ok(label !== null, `tombol langkah ${i + 1} ada`);
+    t.ok(state.label !== null, `tombol langkah ${i + 1} ada`);
+    scrolls.push(state.scrollY);
   }
+  t.equal(scrolls.filter((y) => y !== 0).length, 0,
+    `panduan menggulir halaman: ${scrolls.join(', ')}`);
 
   const closed = await t.eval(() => !document.querySelector('.tut'));
   t.ok(closed, 'tutorial tertutup setelah selesai');
@@ -868,7 +873,8 @@ test('link langkah memiliki href yang valid', async (t) => {
 suite('ponsel');
 
 test('tampilan 360px tidak meluber secara horizontal', async (t) => {
-  for (const route of ['dashboard', 'inventory', 'budget', 'planner', 'settings']) {
+  for (const route of ['dashboard', 'profile', 'inventory', 'planner', 'budget',
+    'waste', 'scenarios', 'history', 'report', 'settings']) {
     await t.open(route, { width: 360, height: 740 });
     const overflow = await t.eval(() => {
       const doc = document.documentElement;
