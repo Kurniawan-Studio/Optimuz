@@ -2,9 +2,8 @@
  * SVG chart primitives.
  *
  * SVG rather than Canvas so every chart is inspectable, crisp at any size and
- * readable by assistive technology. Charts are monochrome by design: the
- * palette is the fixed #FFFFFF / #111111 / #777777 / #E5E5E5 / #F7F7F7 set,
- * with the semantic accents used only where a state must be distinguished.
+ * readable by assistive technology. Charts follow the same restrained
+ * green/neutral palette as the UI; semantic accents are used only for state.
  *
  * Every chart returns a `<figure>` that carries an accessible name and a
  * visually hidden data table, so the numbers are never locked inside pixels.
@@ -12,13 +11,13 @@
 
 import { h, s } from './dom.js';
 
-const INK = '#111111';
-const INK_2 = '#777777';
-const INK_3 = '#9A9A9A';
-const RULE = '#E5E5E5';
-const SURFACE = '#F7F7F7';
-const OK = '#157F3D';
-const WARN = '#8A5A00';
+const INK = '#1F6A45';
+const INK_2 = '#596760';
+const INK_3 = '#74827B';
+const RULE = '#D8E3DD';
+const SURFACE = '#EDF3EF';
+const OK = '#1F7A45';
+const WARN = '#946200';
 const ERR = '#B3261E';
 
 const NS = 'http://www.w3.org/2000/svg';

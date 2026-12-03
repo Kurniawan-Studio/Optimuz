@@ -39,9 +39,9 @@ Anything subscribed to the event bus **must** be unsubscribed in `cleanup`.
    `ui/components.js`. Only the engine may say `Optimal`; heuristic results
    render as `Layak`.
 4. **Indonesian UI text, English code comments.**
-5. **Palette is fixed**: `#FFFFFF / #111111 / #777777 / #E5E5E5 / #F7F7F7`,
-   light theme only, no gradients, no decorative imagery. Use the CSS
-   classes already in `assets/css/app.css` — do not add new stylesheets.
+5. **Palette discipline**: light theme, clean neutral base with a restrained
+   deep-green accent, no decorative imagery. Use the CSS classes already in
+   `assets/css/app.css` — do not add new stylesheets.
 6. **Accessible**: every input has a label, every icon-only button has
    `aria-label`, tables have headers, focus must be visible, and the whole
    view must be operable from the keyboard.
