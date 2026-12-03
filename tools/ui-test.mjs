@@ -357,6 +357,49 @@ test('validasi profil menolak nilai batas tanpa menghapus data', async (t) => {
   t.ok(size >= 1, `ukuran rumah tetap valid (got ${size})`);
 });
 
+test('kartu strategi mengubah bobot perencana yang tersimpan', async (t) => {
+  await t.open('profile');
+  const cards = await t.eval(() => {
+    const inputs = Array.from(document.querySelectorAll('#view input[name="planner_strategy"]'));
+    return {
+      count: inputs.length,
+      values: inputs.map((i) => i.value),
+    };
+  });
+  t.equal(cards.count, 4, 'empat strategi tersedia');
+  for (const value of ['seimbang', 'hemat', 'stok', 'variasi']) {
+    t.ok(cards.values.includes(value), `strategi ${value} ada`);
+  }
+
+  const selected = await t.eval(() => {
+    const radio = document.querySelector('#view input[name="planner_strategy"][value="hemat"]');
+    if (!radio) return false;
+    radio.click();
+    const btn = document.getElementById('profile-save');
+    if (!btn) return false;
+    btn.click();
+    return true;
+  });
+  t.ok(selected, 'strategi hemat dapat dipilih dan disimpan');
+  await t.settle(500);
+
+  const stored = await t.eval(() => ({
+    strategy: window.OPTIMUS.session.profile.planner_strategy,
+    variety: window.OPTIMUS.session.profile.planner_variety,
+  }));
+  t.equal(stored.strategy, 'hemat', 'strategi tersimpan');
+
+  // Restore the default so later scenarios start from the documented baseline.
+  await t.eval(() => {
+    const radio = document.querySelector('#view input[name="planner_strategy"][value="seimbang"]');
+    if (radio) radio.click();
+    const btn = document.getElementById('profile-save');
+    if (btn) btn.click();
+  });
+  await t.settle(400);
+  t.assertNoConsoleErrors();
+});
+
 // ---------------------------------------------------------------------------
 
 suite('inventori');
@@ -441,6 +484,57 @@ test('tanggal kedaluwarsa yang tidak diketahui dibiarkan kosong', async (t) => {
     }
   }
   t.ok(true, 'tidak ada tanggal yang ditarik dari udara');
+});
+
+test('usulan restock memakai harga yang tercatat', async (t) => {
+  await t.open('inventory');
+  const added = await t.eval(async () => {
+    const { addInventory } = await import('/assets/js/core/session.js');
+    const row = await addInventory({
+      ingredient_id: 'uji_restock',
+      name: 'Bahan uji restock',
+      category: 'uji',
+      quantity: 1,
+      unit: 'kg',
+      unit_price_idr: 12_000,
+      min_stock: 3,
+    });
+    window.OPTIMUS.refresh();
+    return row.id;
+  });
+  t.ok(added, 'bahan uji ditambahkan');
+  await t.settle(400);
+
+  await t.page.click('#inv-analyze');
+  await t.page.waitForFunction(
+    () => document.body.innerText.includes('Usulan penambahan stok'),
+    { timeout: 30_000 },
+  );
+  await t.settle(300);
+
+  const view = await t.eval(() => {
+    const table = Array.from(document.querySelectorAll('#view table'))
+      .find((node) => node.caption && node.caption.textContent.includes('Usulan penambahan stok'));
+    if (!table) return null;
+    const rows = Array.from(table.querySelectorAll('tbody tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('td')).map((td) => td.innerText.trim()));
+    return {
+      rows,
+      note: table.closest('.card') ? table.closest('.card').innerText : '',
+    };
+  });
+  t.ok(view, 'tabel usulan restock tampil');
+  const row = view.rows.find((r) => r[0] === 'Bahan uji restock');
+  t.ok(row, 'bahan uji muncul di usulan');
+  t.equal(row[1], '2', 'kekurangan terhadap minimum = 2');
+  t.ok(/24\.000/.test(row[4]), `estimasi 2 × Rp 12.000 = Rp 24.000 (got ${row[4]})`);
+  t.ok(/bukan harga pasar/i.test(view.note), 'catatan menegaskan estimasi bukan harga pasar');
+
+  await t.eval(async (id) => {
+    const { removeInventory } = await import('/assets/js/core/session.js');
+    await removeInventory(id);
+  }, added);
+  t.assertNoConsoleErrors();
 });
 
 // ---------------------------------------------------------------------------
@@ -536,6 +630,46 @@ test('belanja tidak pernah melebihi anggaran', async (t) => {
     t.ok(row.utilization >= 0 && row.utilization <= 1,
       `utilisasi ${row.utilization} di dalam 0..1`);
   }
+  t.assertNoConsoleErrors();
+});
+
+test('hasil menampilkan kualitas rencana, FEFO, dan sapuan anggaran', async (t) => {
+  await t.open('budget');
+  await t.page.click('#budget-run');
+  await t.page.waitForFunction(
+    () => document.body.innerText.includes('Kualitas rencana konsumsi'),
+    { timeout: 30_000 },
+  );
+  await t.hasText('Urutan pakai stok (FEFO)', 'kartu alokasi tampil');
+
+  const quality = await t.eval(() => {
+    const text = document.getElementById('view').innerText;
+    return {
+      strategy: /Strategi (Seimbang|Hemat ketat|Selamatkan stok|Variasi menu)/.test(text),
+      slots: /slot terisi/.test(text),
+      distinct: /masakan berbeda/.test(text),
+    };
+  });
+  t.ok(quality.strategy, 'strategi aktif terlapor');
+  t.ok(quality.slots, 'slot terisi terlapor');
+  t.ok(quality.distinct, 'jumlah masakan berbeda terlapor');
+
+  await t.page.click('#budget-sensitivity');
+  await t.page.waitForFunction(
+    () => document.body.innerText.includes('Baseline'),
+    { timeout: 60_000 },
+  );
+  await t.settle(300);
+
+  const sweep = await t.eval(() => {
+    const table = Array.from(document.querySelectorAll('#view table'))
+      .find((node) => node.caption && node.caption.textContent.includes('sapuan sensitivitas'));
+    const rows = table ? Array.from(table.querySelectorAll('tbody tr')).length : 0;
+    const button = document.getElementById('budget-sensitivity');
+    return { rows, label: button ? button.innerText.trim() : '' };
+  });
+  t.equal(sweep.rows, 5, 'lima titik anggaran dihitung');
+  t.ok(/Hitung ulang sapuan/i.test(sweep.label), 'tombol menawarkan sapuan ulang');
   t.assertNoConsoleErrors();
 });
 

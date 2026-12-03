@@ -32,6 +32,11 @@ export const route = 'inventory';
 export const title = 'Inventori Pintar';
 export const iconName = 'inventory';
 
+/** The route path currently in the address bar, without `#`, `/` or query. */
+function currentPath() {
+  return location.hash.replace(/^#\/?/, '').split('?')[0];
+}
+
 /** Result of the last "Analisis stok", kept across re-renders of this visit. */
 let analyzeEnvelope = null;
 let analyzeBusy = false;
@@ -786,11 +791,17 @@ export function render() {
 }
 
 export function cleanup() {
-  analyzeEnvelope = null;
-  analyzeBusy = false;
-  selected.clear();
-  selCount = null;
-  bulkBtn = null;
+  // `router.run()` calls `cleanup()` before every repaint, including the
+  // repaint triggered by a finished analysis. Reset the result only when the
+  // user really leaves the route; otherwise the analysis would vanish the
+  // moment it completed.
+  if (currentPath() !== route) {
+    analyzeEnvelope = null;
+    analyzeBusy = false;
+    selected.clear();
+    selCount = null;
+    bulkBtn = null;
+  }
   if (openDialog) {
     try { openDialog.close(); } catch { /* already gone */ }
     openDialog = null;
