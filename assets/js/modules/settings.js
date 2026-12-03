@@ -332,16 +332,16 @@ async function wipeAll() {
 
 function tutorialSection() {
   return card({
-    title: 'Tutorial',
-    hint: `Tutorial OPTIMUS memiliki ${STEP_COUNT} langkah.`,
+    title: 'Panduan interaktif',
+    hint: `Tur animasi OPTIMUS memiliki ${STEP_COUNT} langkah.`,
     body: [
       h('p', {},
-        'Putar ulang tutorial untuk melihat kembali alur kerja aplikasi dari awal: '
+        'Putar ulang tur animasi untuk melihat kembali alur kerja aplikasi dari awal: '
         + 'profil rumah tangga sampai laporan dan pengaturan.'),
       h('button.btn', {
         type: 'button',
         on: { click: () => openOnboarding({ restart: true }) },
-      }, icon('play', { size: 15 }), ` Putar ulang tutorial (${STEP_COUNT} langkah)`),
+      }, icon('play', { size: 15 }), ` Putar ulang panduan (${STEP_COUNT} langkah)`),
     ],
   });
 }

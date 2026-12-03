@@ -343,8 +343,8 @@ async function boot() {
     }
   }
 
-  // First-run tour, sequenced after the profile prompt so two overlays never
-  // compete for focus.
+  // First-run animated tour, sequenced after the profile prompt so two
+  // overlays never compete for focus.
   try {
     const seen = await hasSeenOnboarding();
     if (!seen) {

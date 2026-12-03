@@ -168,7 +168,7 @@ assets/
       icons.js  overlay.js
     data/dataset.js         Dataset contoh transparan (bisa diedit)
     modules/                Sepuluh modul fitur (A–J)
-    onboarding.js           Tur 7 langkah + putar ulang permanen
+    onboarding.js           Tur animasi 7 langkah + putar ulang permanen
   wasm/                     Artefak WASM yang dibangun
 engine/                     Krate Rust
   src/household/            Pipeline optimasi rumah tangga

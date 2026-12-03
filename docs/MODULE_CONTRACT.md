@@ -230,8 +230,8 @@ Engine envelope shape (from Rust `SolveEnvelope`):
   `currentRoute()`.
 - `core/storage.js` — raw IndexedDB access (`put getAll del ...`), used only
   by `session.js`.
-- `onboarding.js` — `openOnboarding({restart,from})`, `hasSeenOnboarding()`,
-  `closeOnboarding()`, `STEPS`, `STEP_COUNT`.
+- `onboarding.js` — tur animasi 7 langkah: `openOnboarding({restart,from})`,
+  `hasSeenOnboarding()`, `closeOnboarding()`, `STEPS`, `STEP_COUNT`.
 
 ## Testing your module
 

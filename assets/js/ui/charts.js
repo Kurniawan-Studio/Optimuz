@@ -11,14 +11,14 @@
 
 import { h, s } from './dom.js';
 
-const INK = '#1B7A4A';
-const INK_2 = '#4D5F56';
-const INK_3 = '#6A7C73';
-const RULE = '#D2DDD7';
-const SURFACE = '#EAF0EC';
-const OK = '#1B7A4A';
-const WARN = '#9A6700';
-const ERR = '#C62828';
+const INK = '#146C43';
+const INK_2 = '#4B6157';
+const INK_3 = '#687D73';
+const RULE = '#DCE7E1';
+const SURFACE = '#EBF3EE';
+const OK = '#146C43';
+const WARN = '#8A6100';
+const ERR = '#B42318';
 
 const NS = 'http://www.w3.org/2000/svg';
 

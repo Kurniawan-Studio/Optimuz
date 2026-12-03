@@ -230,97 +230,63 @@ function heroSection(profile, envelope) {
   const hasRun = !!envelope;
   return h('section.card.hero', {},
     h('div.hero__main', {},
-      h('p.eyebrow', {}, 'OPTIMUS · Dashboard'),
+      h('p.eyebrow', {}, 'Dashboard · OPTIMUS'),
       h('h1.hero__title', {}, 'Belanja hemat, makanan terpakai.'),
       h('p.hero__sub', {},
-        'OPTIMUS menghitung rencana belanja dan konsumsi dari data rumah tangga Anda. '
-        + 'Bukan AI resep — semua angka berasal dari mesin optimasi Rust/WebAssembly di peramban ini.'),
+        'Hitung rencana belanja, menu, dan pemakaian stok dari data rumah tangga Anda. '
+        + 'Semua angka berasal dari mesin optimasi Rust/WebAssembly di peramban ini — bukan tebakan AI.'),
       h('div.hero__actions', {},
-        h('button.btn.btn--primary', {
+        h('button.btn.btn--primary.btn--lg', {
           type: 'button', id: 'dash-run',
           on: { click: runFromDashboard },
         }, icon('play', { size: 15 }), hasRun ? ' Optimasi ulang' : ' Optimasi sekarang'),
-        h('a.btn', { href: '#/profile' }, icon('profile', { size: 15 }), ' Atur profil'),
-        h('a.btn', { href: '#/inventory' }, icon('plus', { size: 15 }), ' Tambah stok'),
+        h('a.btn.btn--lg', { href: '#/profile' }, icon('profile', { size: 15 }), ' Atur profil'),
+        h('a.btn.btn--lg', { href: '#/inventory' }, icon('plus', { size: 15 }), ' Tambah stok'),
       ),
-      h('p.tiny.muted.mt-2', {},
-        `Aktif: ${profile.name} · ${profile.period_days} hari · ${profile.household_size} orang · ${profile.meals_per_day}× makan/hari · ${rupiah(profile.budget_idr)}.`),
+      h('div.hero__meta', {},
+        h('span.hero__meta-item', {}, h('b', {}, profile.name)),
+        h('span.hero__meta-item', {}, `${profile.period_days} hari`),
+        h('span.hero__meta-item', {}, `${profile.household_size} orang`),
+        h('span.hero__meta-item', {}, `${profile.meals_per_day}× makan/hari`),
+        h('span.hero__meta-item', {}, rupiah(profile.budget_idr)),
+      ),
     ),
-    h('div.hero__aside', { 'aria-label': 'Fitur utama' },
+    h('div.hero__aside', { 'aria-label': 'Ringkasan kemampuan' },
+      h('div.hero__aside-head', {}, 'Yang dihitung OPTIMUS'),
       h('ul.hero__pills', {},
         ...[
-          ['cart', 'Belanja sesuai anggaran'],
-          ['calendar', 'Rencana menu periode'],
-          ['inventory', 'FEFO: pakai yang dekat kedaluwarsa'],
-          ['waste', 'Perkiraan vs sampah aktual'],
-        ].map(([ic, label]) =>
-          h('li.hero__pill', {}, icon(ic, { size: 14 }), h('span', {}, label)))),
+          ['cart', 'Belanja sesuai anggaran', 'Daftar beli dari kebutuhan riil'],
+          ['calendar', 'Rencana menu periode', 'Menu 7 hari, bisa disesuaikan'],
+          ['inventory', 'FEFO stok bahan', 'Pakai yang dekat kedaluwarsa dulu'],
+          ['waste', 'Sampah & biaya', 'Perkiraan rencana vs catatan aktual'],
+        ].map(([ic, label, sub]) =>
+          h('li.hero__pill', {},
+            h('span.hero__pill-icon', {}, icon(ic, { size: 16 })),
+            h('span.hero__pill-body', {},
+              h('span.hero__pill-title', {}, label),
+              h('span.hero__pill-sub', {}, sub)),
+          ))),
     ),
   );
-}
-
-function howToSection(envelope) {
-  const hasProfile = !!getProfile();
-  const hasInventory = session.inventory.length > 0;
-  const hasRun = !!envelope;
-  const steps = [
-    {
-      n: '1', title: 'Isi profil & anggaran',
-      text: 'Atur anggota, periode, porsi, dan anggaran rumah tangga.',
-      href: '#/profile', done: hasProfile,
-    },
-    {
-      n: '2', title: 'Tambah stok bahan',
-      text: 'Catat bahan, jumlah, harga, dan tanggal kedaluwarsa jika ada.',
-      href: '#/inventory', done: hasInventory,
-    },
-    {
-      n: '3', title: 'Jalankan optimasi',
-      text: 'Tekan "Optimasi sekarang" untuk menghitung rencana belanja dan menu.',
-      href: '#/budget', done: hasRun,
-    },
-    {
-      n: '4', title: 'Catat hasil nyata',
-      text: 'Bandingkan rencana dengan belanja/sampah aktual agar makin akurat.',
-      href: '#/waste', done: session.waste.length > 0 || session.purchases.length > 0,
-    },
-  ];
-
-  return card({
-    title: 'Cara pakai cepat',
-    hint: 'Ikuti 4 langkah ini. Anda bisa mulai dari data contoh lalu ubah sedikit demi sedikit.',
-    body: [
-      h('ol.howto', {},
-        ...steps.map((s) =>
-          h('li.howto__step', { class: s.done ? 'howto__step is-done' : 'howto__step' },
-            h('div.howto__num', { 'aria-hidden': 'true' }, s.done ? icon('check', { size: 14 }) : s.n),
-            h('div.howto__body', {},
-              h('div.howto__title', {}, s.title),
-              h('p.howto__text', {}, s.text),
-              h('a.howto__link', { href: s.href }, 'Buka ', icon('chevronRight', { size: 13 })),
-            ),
-          ))),
-    ],
-  });
 }
 
 function featureSection() {
-  return h('section.stack.stack--tight', {},
-    h('div.row', { style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' } },
-      h('h2', { style: { fontSize: '16px', margin: 0 } }, 'Fitur utama'),
-      h('span.tiny.muted', {}, 'Klik untuk membuka'),
-    ),
-    h('div.feature-grid', {},
-      ...FEATURES.map((f) =>
-        h('a.feature-card', { href: f.href },
-          h('div.feature-card__icon', {}, icon(f.icon, { size: 18 })),
-          h('div.feature-card__body', {},
-            h('div.feature-card__title', {}, f.title),
-            h('p.feature-card__text', {}, f.text),
-          ),
-          h('div.feature-card__arrow', { 'aria-hidden': 'true' }, icon('chevronRight', { size: 15 })),
-        ))),
-  );
+  return card({
+    title: 'Fitur utama',
+    hint: 'Semua modul terhubung ke data dan hasil optimasi yang sama.',
+    body: [
+      h('div.feature-grid', {},
+        ...FEATURES.map((f) =>
+          h('a.feature-card', { href: f.href },
+            h('div.feature-card__icon', {}, icon(f.icon, { size: 18 })),
+            h('div.feature-card__body', {},
+              h('div.feature-card__title', {}, f.title),
+              h('p.feature-card__text', {}, f.text),
+            ),
+            h('div.feature-card__arrow', { 'aria-hidden': 'true' }, icon('chevronRight', { size: 15 })),
+          ))),
+    ],
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +337,6 @@ export function render() {
 
   const body = h('div.stack', {},
     heroSection(profile, envelope),
-    howToSection(envelope),
     featureSection(),
 
     // --- status ---------------------------------------------------------

@@ -1,13 +1,17 @@
 /**
- * Seven-step onboarding tour with a permanent replay entry point.
+ * Animated seven-step guided tour.
  *
- * The tour explains the actual workflow rather than advertising features:
- * each step names the screen it lives on and links straight to it. It can be
- * reopened at any time from the header help button or from Settings, and the
- * completion flag is stored so it never auto-opens twice.
+ * This replaces the former static tutorial modal. The tour still follows the
+ * real workflow — profile, inventory, budget, meal plan, engine run, result
+ * and adjustment — and can be replayed from the header help button or from
+ * Settings. Completion is stored so it never auto-opens twice.
+ *
+ * Motion is deliberately limited to the tour: a short entrance, a gentle
+ * step transition and a progress fill. The global `prefers-reduced-motion`
+ * rule disables all of it for users who ask for less motion.
  */
 
-import { h, clear, $ } from './ui/dom.js';
+import { h, clear } from './ui/dom.js';
 import { icon } from './ui/icons.js';
 import { getFlag, setFlag, SETTINGS } from './core/session.js';
 import { navigate } from './core/router.js';
@@ -18,143 +22,95 @@ const STORAGE_KEY = SETTINGS.TUTORIAL_DONE;
 export const STEPS = [
   {
     key: 'profil',
-    title: '1 · Profil rumah tangga',
-    text: 'Isi jumlah orang, panjang periode rencana, jumlah makanan per hari dan '
-      + 'total anggaran belanja. Preferensi dan daftar pantang (eksklusi) juga '
-      + 'diatur di sini, dan semuanya bisa diubah kapan saja.',
+    title: 'Profil rumah tangga',
+    text: 'Mulai dari jumlah anggota, panjang periode, porsi makan dan anggaran. '
+      + 'Preferensi serta daftar pantang juga diatur di sini, dan semua bisa diubah kapan saja.',
     route: 'profile',
-    routeLabel: 'Buka Profil Rumah Tangga',
-    demo: () => demoRows([
-      ['Jumlah orang', '4'],
-      ['Periode rencana', '7 hari'],
-      ['Anggaran periode', 'Rp 500.000'],
-    ]),
+    routeLabel: 'Buka Profil',
+    visualLabel: 'Input yang mengikat perhitungan',
+    visualKind: 'list',
+    points: ['Jumlah anggota & porsi', 'Periode rencana', 'Anggaran belanja', 'Preferensi & pantang'],
+    note: 'Tanpa profil, mesin tidak punya batas yang bisa dihitung.',
   },
   {
     key: 'inventori',
-    title: '2 · Inventori pintar',
-    text: 'Catat stok yang benar-benar ada di rumah: nama bahan, jumlah, satuan, '
-      + 'harga beli, tanggal pembelian dan — hanya jika Anda tahu — tanggal '
-      + 'kedaluwarsa. Aplikasi tidak pernah menebak tanggal kedaluwarsa; tanpa '
-      + 'tanggal, bahan ditandai "tanpa tanggal" dan tidak dihitung sebagai sampah.',
+    title: 'Inventori pintar',
+    text: 'Catat stok yang benar-benar ada di rumah: nama, jumlah, satuan, harga beli, '
+      + 'tanggal pembelian dan — hanya jika Anda tahu — tanggal kedaluwarsa. '
+      + 'Aplikasi tidak pernah menebak tanggal kedaluwarsa.',
     route: 'inventory',
-    routeLabel: 'Buka Inventori Pintar',
-    demo: () => demoRows([
-      ['Telur', '10 butir · kedaluwarsa 9 hari lagi'],
-      ['Bayam', '3 ikat · kedaluwarsa 2 hari lagi'],
-      ['Beras', '8 kg · tanpa tanggal'],
-    ]),
+    routeLabel: 'Buka Inventori',
+    visualLabel: 'Data stok nyata',
+    visualKind: 'list',
+    points: ['Nama & jumlah bahan', 'Harga per satuan', 'Tanggal kedaluwarsa (opsional)', 'FEFO: yang paling dekat dipakai dulu'],
+    note: 'Tanpa tanggal, bahan ditandai "tanpa tanggal" dan tidak dihitung sebagai sampah.',
   },
   {
     key: 'anggaran',
-    title: '3 · Anggaran belanja',
-    text: 'Masukkan harga per satuan untuk bahan yang belum Anda pegang. Harga '
-      + 'berasal dari input Anda atau dari dataset contoh yang jelas berlabel dan '
-      + 'bisa diedit — bukan harga pasar langsung. Anggaran menjadi batas keras '
-      + 'pada perhitungan belanja.',
+    title: 'Anggaran belanja',
+    text: 'Masukkan harga per satuan untuk bahan yang belum Anda pegang. Harga berasal '
+      + 'dari input Anda atau dataset contoh yang jelas berlabel dan bisa diedit — '
+      + 'bukan harga pasar langsung. Anggaran menjadi batas keras.',
     route: 'budget',
-    routeLabel: 'Buka Optimizer Anggaran',
-    demo: () => demoRows([
-      ['Beras', 'Rp 14.000 / kg'],
-      ['Telur', 'Rp 2.000 / butir'],
-      ['Anggaran', 'Rp 500.000'],
-    ]),
+    routeLabel: 'Buka Optimizer',
+    visualLabel: 'Harga → batas belanja',
+    visualKind: 'flow',
+    points: ['Harga input / dataset contoh', 'Batas anggaran', 'Program linier belanja'],
+    note: 'Jika anggaran tidak cukup, mesin menjelaskan kekurangannya — bukan mengarang angka.',
   },
   {
     key: 'rencana',
-    title: '4 · Rencana konsumsi 7 hari',
+    title: 'Rencana konsumsi',
     text: 'Susun menu per hari sendiri, atau biarkan perencana yang menyusunnya. '
-      + 'Setiap slot makanan menyebut bahan dan jumlah per porsi, sehingga '
-      + 'kebutuhan bahan dihitung dari rencana — bukan dari perkiraan kasar.',
+      + 'Setiap slot menyebut bahan dan porsi, sehingga kebutuhan bahan dihitung '
+      + 'dari rencana — bukan dari perkiraan kasar.',
     route: 'planner',
-    routeLabel: 'Buka Perencana Konsumsi',
-    demo: () => demoRows([
-      ['Hari 1 · Sarapan', 'Nasi putih · 4 porsi'],
-      ['Hari 1 · Makan siang', 'Telur orak-arik · 4 porsi'],
-      ['Hari 1 · Makan malam', 'Sayur sup · 4 porsi'],
-    ]),
+    routeLabel: 'Buka Perencana',
+    visualLabel: 'Menu → kebutuhan bahan',
+    visualKind: 'flow',
+    points: ['Slot makan per hari', 'Bahan & jumlah per porsi', 'Kebutuhan bahan terkumpul'],
+    note: 'Menu manual ditandai "manual" dan dipakai apa adanya.',
   },
   {
     key: 'optimasi',
-    title: '5 · Optimasi dijalankan di Rust',
-    text: 'Tekan "Optimasi". Mesin Rust yang dikompilasi ke WebAssembly yang '
-      + 'mengerjakan tiga tahap: menyusun rencana, mengalokasikan stok dengan '
-      + 'metode FEFO (kedaluwarsa dulu), lalu memecahkan program linier untuk '
-      + 'belanja di bawah anggaran. Tidak ada angka yang diarang di sisi web.',
+    title: 'Mesin Rust menjalankan optimasi',
+    text: 'Tekan "Optimasi". Mesin Rust yang dikompilasi ke WebAssembly bekerja '
+      + 'dalam tiga tahap: menyusun rencana, mengalokasikan stok dengan FEFO, '
+      + 'lalu memecahkan program linier untuk belanja di bawah anggaran.',
     route: 'budget',
     routeLabel: 'Ke halaman optimasi',
-    demo: () => demoFlow(),
+    visualLabel: 'Tiga tahap di peramban',
+    visualKind: 'flow',
+    points: ['Rencana greedy', 'Alokasi FEFO', 'Program linier', 'Hasil terverifikasi'],
+    note: 'Tidak ada angka yang diarang di sisi web.',
   },
   {
     key: 'hasil',
-    title: '6 · Rencana, biaya, sisa dan sampah',
-    text: 'Hasilnya berupa daftar belanja lengkap dengan biaya, sisa anggaran, '
-      + 'cakupan kebutuhan, stok tersisa dan perkiraan bahan yang akan kedaluwarsa '
-      + 'terbuang. Status "Optimal" hanya muncul jika algoritma benar-benar '
-      + 'membuktikannya; hasil heuristik ditandai "Layak".',
+    title: 'Rencana, biaya, sisa dan sampah',
+    text: 'Hasilnya berupa daftar belanja lengkap dengan biaya, sisa anggaran, cakupan '
+      + 'kebutuhan, stok tersisa dan perkiraan bahan yang akan terbuang. Status '
+      + '"Optimal" hanya muncul jika algoritma benar-benar membuktikannya.',
     route: 'budget',
-    routeLabel: 'Lihat hasil optimasi',
-    demo: () => demoRows([
-      ['Status', 'Layak (heuristik)'],
-      ['Belanja direncanakan', 'Rp 104.160'],
-      ['Sisa anggaran', 'Rp 395.840'],
-      ['Perkiraan sampah', 'Rp 0'],
-    ]),
+    routeLabel: 'Lihat hasil',
+    visualLabel: 'Yang dibaca dari hasil',
+    visualKind: 'list',
+    points: ['Daftar belanja & biaya', 'Sisa anggaran', 'Cakupan kebutuhan', 'Perkiraan sampah'],
+    note: 'Hasil heuristik ditandai "Layak", bukan "Optimal".',
   },
   {
     key: 'penyesuaian',
-    title: '7 · Penyesuaian dan catatan aktual',
+    title: 'Penyesuaian & catatan aktual',
     text: 'Ubah anggaran, menu atau stok lalu jalankan ulang untuk membandingkan '
       + 'skenario. Setelah belanja dan makanan benar-benar terjadi, catat sampah '
-      + 'nyata dan pengeluaran aktual pada halaman Sampah dan Riwayat — angka '
-      + 'tercatat selalu dibedakan dari perkiraan mesin.',
+      + 'nyata dan pengeluaran aktual — angka tercatat selalu dibedakan dari perkiraan.',
     route: 'waste',
     routeLabel: 'Buka Analisis Sampah',
-    demo: () => demoRows([
-      ['Skenario A', 'Rp 104.160 · cakupan 100%'],
-      ['Skenario B', 'Rp 88.400 · cakupan 92%'],
-      ['Sampah tercatat', 'Rp 5.000 (nyata)'],
-    ]),
+    visualLabel: 'Siklus perbaikan',
+    visualKind: 'flow',
+    points: ['Ubah data / anggaran', 'Jalankan ulang', 'Bandingkan skenario', 'Catat aktual'],
+    note: 'Rencana vs aktual dipisahkan agar keputusan berikutnya lebih akurat.',
   },
 ];
-
-// ---------------------------------------------------------------------------
-// Demo fragments
-// ---------------------------------------------------------------------------
-
-function demoRows(rows) {
-  return h('div.stack.stack--tight', {}, ...rows.map(([k, v]) =>
-    h('div.row.row--between.tiny', {},
-      h('span.muted', {}, k),
-      h('span.mono', {}, v),
-    )));
-}
-
-/** A tiny three-stage pipeline picture for the engine step. */
-function demoFlow() {
-  const stage = (label, detail) => h('div', {
-    style: {
-      flex: '1', padding: '8px 10px', border: '1px solid var(--border)',
-      borderRadius: '6px', background: 'var(--bg)', minWidth: '0',
-    },
-  },
-    h('div', { style: { fontWeight: '600', fontSize: '12px' } }, label),
-    h('div.muted', { style: { fontSize: '11px' } }, detail),
-  );
-
-  const arrow = () => h('span', {
-    style: { color: 'var(--text-3)', fontSize: '13px' },
-    'aria-hidden': 'true',
-  }, '→');
-
-  return h('div.row', { style: { gap: '6px', alignItems: 'stretch' } },
-    stage('Rencana', 'perencana greedy'),
-    arrow(),
-    stage('FEFO', 'kedaluwarsa dulu'),
-    arrow(),
-    stage('Belanja', 'program linier'),
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Tour UI
@@ -224,48 +180,81 @@ function trap(event) {
   }
 }
 
+function visualFor(step) {
+  const rows = step.points.map((point, i) =>
+    h('div', {
+      class: step.visualKind === 'flow' ? 'tour__flow-step' : 'tour__point',
+      style: { animationDelay: `${i * 55}ms` },
+    },
+      h('span.tour__point-no', {}, String(i + 1).padStart(2, '0')),
+      h('span', {}, point),
+    ));
+
+  return h('aside.tour__visual', { 'aria-label': 'Ilustrasi langkah' },
+    h('div.tour__visual-head', {},
+      h('span.tour__tag', {}, 'Alur'),
+      h('span.tour__visual-label', {}, step.visualLabel),
+    ),
+    h(step.visualKind === 'flow' ? 'div.tour__flow' : 'div.tour__points', {}, ...rows),
+    h('p.tour__note', {}, step.note),
+  );
+}
+
 function render() {
   if (!overlayNodes) return;
   const step = STEPS[index];
-  const body = overlayNodes.body;
-  clear(body);
+  const { stage, progress, track, actions } = overlayNodes;
 
-  body.appendChild(h('p.tut__step', {}, `Langkah ${index + 1} dari ${STEPS.length}`));
-  body.appendChild(h('h2.tut__title', {}, step.title));
-  body.appendChild(h('p.tut__text', {}, step.text));
+  clear(stage);
+  stage.append(
+    h('div.tour__copy', {},
+      h('p.tour__kicker', {}, `Langkah ${index + 1} dari ${STEPS.length}`),
+      h('h2.tour__title#tour-title', {}, step.title),
+      h('p.tour__text', {}, step.text),
+      h('div.tour__route', {},
+        h('a.btn.btn--primary.btn--sm', {
+          href: `#/${step.route}`,
+          on: { click: () => finish(true, true) },
+        }, icon('arrowRight', { size: 14 }), ` ${step.routeLabel}`),
+      ),
+    ),
+    visualFor(step),
+  );
 
-  const demo = step.demo();
-  demo.classList.add('tut__demo');
-  body.appendChild(demo);
-
-  // Progress bars.
-  clear(overlayNodes.progress);
+  // Segmented progress. The active segment animates in; completed segments
+  // stay filled so the tour reads as a path, not a carousel.
+  clear(progress);
   STEPS.forEach((_, i) => {
-    overlayNodes.progress.appendChild(h('i', { dataset: { on: i <= index ? '1' : '0' } }));
+    progress.appendChild(h('i', {
+      dataset: { state: i < index ? 'done' : i === index ? 'active' : 'next' },
+    }));
   });
 
-  // Dots.
-  clear(overlayNodes.dots);
-  STEPS.forEach((_, i) => {
-    overlayNodes.dots.appendChild(h('i', { dataset: { on: i === index ? '1' : '0' } }));
+  // Clickable step track, useful after the first playthrough.
+  clear(track);
+  STEPS.forEach((s, i) => {
+    track.appendChild(h('button.tour__step', {
+      type: 'button',
+      'aria-label': `Langkah ${i + 1}: ${s.title}`,
+      'aria-current': i === index ? 'step' : undefined,
+      dataset: { active: i === index ? '1' : '0', done: i < index ? '1' : '0' },
+      on: { click: () => goTo(i) },
+    }, String(i + 1).padStart(2, '0')));
   });
 
-  clear(overlayNodes.nav);
-  overlayNodes.nav.appendChild(h('button.btn.btn--ghost.btn--sm', {
-    type: 'button',
-    disabled: index === 0,
-    on: { click: prev },
-  }, 'Sebelumnya'));
-
-  overlayNodes.nav.appendChild(h('a.btn.btn--sm', {
-    href: `#/${step.route}`,
-    on: { click: () => finish(true, true) },
-  }, step.routeLabel));
-
-  overlayNodes.nav.appendChild(h('button.btn.btn--primary.btn--sm', {
-    type: 'button',
-    on: { click: () => (index === STEPS.length - 1 ? finish(true) : next()) },
-  }, index === STEPS.length - 1 ? 'Selesai' : 'Berikutnya'));
+  clear(actions);
+  actions.append(
+    h('button.btn.btn--sm', {
+      type: 'button',
+      disabled: index === 0,
+      on: { click: prev },
+    }, icon('arrowLeft', { size: 14 }), ' Sebelumnya'),
+    h('button.btn.btn--primary.btn--sm', {
+      type: 'button',
+      on: { click: () => (index === STEPS.length - 1 ? finish(true) : next()) },
+    }, index === STEPS.length - 1 ? 'Selesai' : 'Berikutnya',
+      icon(index === STEPS.length - 1 ? 'check' : 'arrowRight', { size: 14 })),
+  );
 }
 
 function next() {
@@ -282,9 +271,15 @@ function prev() {
   focusPanel();
 }
 
+function goTo(target) {
+  index = Math.max(0, Math.min(target, STEPS.length - 1));
+  render();
+  focusPanel();
+}
+
 function focusPanel() {
   if (!overlayNodes) return;
-  const title = overlayNodes.panel.querySelector('.tut__title');
+  const title = overlayNodes.panel.querySelector('.tour__title');
   if (title) {
     title.setAttribute('tabindex', '-1');
     title.focus();
@@ -299,7 +294,7 @@ function finish(complete, navigateAfter = false) {
 }
 
 /**
- * Opens the tour.
+ * Opens the animated tour.
  * @param {{restart?: boolean, from?: number}} [opts] `restart` replays from
  * step one even when the tour has already been completed.
  */
@@ -309,21 +304,28 @@ export function openOnboarding({ restart = false, from = 0 } = {}) {
   index = Math.max(0, Math.min(from, STEPS.length - 1));
   opener = document.activeElement;
 
-  const progress = h('div.tut__progress', { 'aria-hidden': 'true' });
-  const body = h('div.tut__body', { role: 'region', 'aria-label': 'Isi langkah tutorial' });
-  const dots = h('div.tut__dots', { 'aria-hidden': 'true' });
-  const nav = h('div.row', { style: { gap: '8px' } });
+  const progress = h('div.tour__progress', { 'aria-hidden': 'true' });
+  const stage = h('div.tour__stage', {
+    role: 'region',
+    'aria-label': 'Isi panduan',
+    'aria-live': 'polite',
+  });
+  const track = h('div.tour__track', { 'aria-label': 'Pilih langkah' });
+  const actions = h('div.tour__actions');
 
-  const panel = h('div.tut', {
+  const panel = h('div.tut.tour', {
     role: 'dialog',
     'aria-modal': 'true',
-    'aria-label': 'Tutorial OPTIMUS',
+    'aria-labelledby': 'tour-title',
   },
-    progress,
-    body,
-    h('div.tut__foot', {},
-      dots,
-      nav,
+    h('div.tour__head', {},
+      h('div.tour__brand', {},
+        h('div.tour__brand-mark', {}, icon('book', { size: 16 })),
+        h('div', {},
+          h('div.tour__brand-name', {}, 'OPTIMUS'),
+          h('div.tour__brand-sub', {}, 'Panduan interaktif'),
+        ),
+      ),
       h('button.iconbtn', {
         type: 'button',
         'aria-label': 'Tutup tutorial',
@@ -331,15 +333,18 @@ export function openOnboarding({ restart = false, from = 0 } = {}) {
         on: { click: () => finish(false) },
       }, icon('close', { size: 16 })),
     ),
+    progress,
+    stage,
+    h('div.tour__foot', {}, track, actions),
   );
 
-  const scrim = h('div.tut__scrim', { on: { click: () => finish(false) } });
+  const scrim = h('div.tour__scrim', { on: { click: () => finish(false) } });
 
   document.body.appendChild(scrim);
   document.body.appendChild(panel);
   document.addEventListener('keydown', onKey, true);
 
-  overlayNodes = { scrim, panel, progress, body, dots, nav };
+  overlayNodes = { scrim, panel, progress, stage, track, actions };
   render();
   focusPanel();
 
