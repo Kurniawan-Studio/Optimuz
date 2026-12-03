@@ -72,23 +72,64 @@ function setBoot({ message, error = false, done = false, detail = '' }) {
 // Shell wiring
 // ---------------------------------------------------------------------------
 
+/**
+ * The four screens that make up the everyday flow stay in the top bar.
+ * Everything else — planning, waste, scenarios, history, reports, settings —
+ * lives behind one "Lainnya" menu so the first screen is not a wall of links.
+ * All ten routes remain registered and navigable.
+ */
+const PRIMARY_ROUTES = new Set(['dashboard', 'profile', 'inventory', 'budget']);
+const SHORT_LABEL = {
+  dashboard: 'Mulai',
+  profile: 'Profil',
+  inventory: 'Stok',
+  budget: 'Hitung',
+};
+
+function navLink(mod, extraClass = '') {
+  return h(`a.nav__link${extraClass}`, {
+    href: `#/${mod.route}`,
+    dataset: { route: mod.route },
+  },
+    icon(mod.iconName || 'layers', { size: 15 }),
+    h('span', {}, SHORT_LABEL[mod.route] || mod.title),
+  );
+}
+
 function buildNav() {
   const list = $('#nav-list');
   if (!list) return;
   clear(list);
 
+  const primary = [];
+  const secondary = [];
   for (const mod of MODULES) {
     if (typeof mod.render !== 'function') continue;
-    const li = h('li', {},
-      h('a.nav__link', {
-        href: `#/${mod.route}`,
-        dataset: { route: mod.route },
-      },
-        icon(mod.iconName || 'layers', { size: 15 }),
-        h('span', {}, mod.title),
-      ),
+    (PRIMARY_ROUTES.has(mod.route) ? primary : secondary).push(mod);
+  }
+
+  for (const mod of primary) {
+    list.appendChild(h('li.nav__item', {}, navLink(mod)));
+  }
+
+  if (secondary.length) {
+    const moreList = h('ul.nav__more-list#nav-more-list', {},
+      ...secondary.map((mod) => h('li', {}, navLink(mod, '.nav__link--more'))),
     );
-    list.appendChild(li);
+    const moreButton = h('button.nav__more-btn', {
+      type: 'button',
+      'aria-expanded': 'false',
+      'aria-controls': 'nav-more-list',
+      'aria-label': 'Menu lainnya',
+      on: {
+        click: () => {
+          const open = moreButton.getAttribute('aria-expanded') === 'true';
+          moreButton.setAttribute('aria-expanded', String(!open));
+        },
+      },
+    }, icon('dots', { size: 15 }), h('span', {}, 'Lainnya'), icon('chevronDown', { size: 13 }));
+
+    list.appendChild(h('li.nav__more', {}, moreButton, moreList));
   }
 }
 
@@ -105,6 +146,14 @@ function markActiveNav(path) {
   if (activeLink && typeof activeLink.scrollIntoView === 'function') {
     activeLink.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+
+  // If the active route lives in the "Lainnya" menu, open it so the current
+  // page is still visible in the navigation.
+  const moreButton = document.querySelector('.nav__more-btn');
+  if (moreButton) {
+    const inMore = !!(activeLink && activeLink.classList.contains('nav__link--more'));
+    moreButton.setAttribute('aria-expanded', inMore ? 'true' : 'false');
+  }
 }
 
 function wireShell() {
@@ -119,15 +168,31 @@ function wireShell() {
       toggle.setAttribute('aria-label', open ? 'Buka menu navigasi' : 'Tutup menu navigasi');
     });
 
-    // A navigation choice always closes the mobile drawer.
+    // A navigation choice always closes the mobile drawer and the more menu.
     nav.addEventListener('click', (event) => {
       if (!event.target.closest('.nav__link')) return;
       nav.dataset.open = '0';
       toggle.setAttribute('aria-expanded', 'false');
+      const more = nav.querySelector('.nav__more-btn');
+      if (more) more.setAttribute('aria-expanded', 'false');
+    });
+
+    // Clicking outside the "Lainnya" menu closes it without touching the
+    // mobile drawer.
+    document.addEventListener('click', (event) => {
+      const more = nav.querySelector('.nav__more-btn');
+      if (!more || more.getAttribute('aria-expanded') !== 'true') return;
+      if (event.target.closest('.nav__more')) return;
+      more.setAttribute('aria-expanded', 'false');
     });
 
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && nav.dataset.open === '1') {
+      if (event.key !== 'Escape') return;
+      const more = nav.querySelector('.nav__more-btn');
+      if (more && more.getAttribute('aria-expanded') === 'true') {
+        more.setAttribute('aria-expanded', 'false');
+      }
+      if (nav.dataset.open === '1') {
         nav.dataset.open = '0';
         toggle.setAttribute('aria-expanded', 'false');
         toggle.focus();

@@ -207,7 +207,7 @@ function makeContext(page, consoleErrors, pageErrors) {
           const tut = document.querySelector('.tut');
           if (!tut) return true;
           const next = Array.from(tut.querySelectorAll('button'))
-            .find((b) => /berikutnya|selesai/i.test(b.textContent));
+            .find((b) => /berikutnya|lanjut|selesai/i.test(b.textContent));
           if (!next) return false;
           next.click();
           return false;
@@ -792,7 +792,7 @@ test('tutorial tujuh langkah dapat diputar ulang', async (t) => {
   for (let i = 0; i < 7; i += 1) {
     const label = await t.eval(() => {
       const btn = Array.from(document.querySelectorAll('.tut button'))
-        .find((b) => /berikutnya|selesai/i.test(b.textContent));
+        .find((b) => /berikutnya|lanjut|selesai/i.test(b.textContent));
       if (!btn) return null;
       const text = btn.textContent.trim();
       btn.click();

@@ -14,6 +14,20 @@ server mana pun, karena tidak ada server.
 
 ---
 
+## Alur tercepat
+
+Tiga langkah di halaman **Mulai**:
+
+1. **Isi profil** — jumlah orang, periode, dan anggaran.
+2. **Catat stok** — opsional; boleh dilewati.
+3. **Hitung** — satu tombol untuk rencana belanja, menu, dan perkiraan sampah.
+
+Setelah itu cukup baca **Hasil terakhir**, lalu catat belanja/sampah nyata.
+Semua fitur lain (perencana, skenario, riwayat, laporan, pengaturan) tetap ada
+di menu **Lainnya** — tidak ada yang dihilangkan.
+
+---
+
 ## Prinsip
 
 OPTIMUS adalah sistem **constraint-based**, bukan generator resep. Ia tidak

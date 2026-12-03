@@ -10,7 +10,7 @@
 import { h, $ } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import {
-  pageHead, card, stat, kpi, verdict, badge, alert, emptyState,
+  pageHead, card, stat, kpi, verdict, badge, statusBadge, alert, emptyState,
   notesList, algorithmPanel, meter,
 } from '../ui/components.js';
 import { hbarChart, stackedBar, donutChart } from '../ui/charts.js';
@@ -20,7 +20,6 @@ import { runOptimize, summarize, lastRun, isSuccess } from '../core/engine.js';
 import { rupiah, rupiahShort, pct, num } from '../core/format.js';
 import { navigate } from '../core/router.js';
 import { bus } from '../core/events.js';
-import { openOnboarding } from '../onboarding.js';
 
 export const route = 'dashboard';
 export const title = 'Dashboard';
@@ -218,80 +217,202 @@ function attentionList() {
 // Landing / onboarding-in-page
 // ---------------------------------------------------------------------------
 
-const FEATURES = [
-  { icon: 'cart',     title: 'Rencana belanja',  text: 'Hitung daftar belanja yang pas dengan anggaran dan kebutuhan periode.', href: '#/budget' },
-  { icon: 'calendar', title: 'Rencana menu',     text: 'Susun menu 7 hari otomatis atau atur sendiri; stok dipakai lebih dulu.', href: '#/planner' },
-  { icon: 'inventory',title: 'Inventori FEFO',   text: 'Pantau stok dan pakai bahan yang paling dekat kedaluwarsa lebih dulu.', href: '#/inventory' },
-  { icon: 'waste',    title: 'Cegah sampah',     text: 'Lihat perkiraan sampah dari rencana, lalu catat sampah aktual.', href: '#/waste' },
-  { icon: 'scenario', title: 'Bandingkan skenario', text: 'Coba "bagaimana jika" tanpa mengubah riwayat optimasi utama.', href: '#/scenarios' },
-  { icon: 'reports',  title: 'Laporan & riwayat', text: 'Simpan hasil, bandingkan rencana vs aktual, cetak atau unduh JSON.', href: '#/reports' },
-];
-
 function heroSection(profile, envelope) {
-  const hasRun = !!envelope;
-  return h('section.card.hero', {},
+  return h('section.card.hero.hero--simple', {},
     h('div.hero__main', {},
       h('p.eyebrow', {}, 'Dashboard · OPTIMUS'),
-      h('h1.hero__title', {}, 'Belanja hemat, makanan terpakai.'),
+      h('h1.hero__title#dash-title', {}, 'Hitung belanja rumah tangga.'),
       h('p.hero__sub', {},
-        'Hitung rencana belanja, menu, dan pemakaian stok dari data rumah tangga Anda. '
-        + 'Semua angka berasal dari mesin optimasi Rust/WebAssembly di peramban ini — bukan tebakan AI.'),
-      h('div.hero__actions', {},
-        h('button.btn.btn--primary.btn--lg', {
-          type: 'button', id: 'dash-run',
-          on: { click: runFromDashboard },
-        }, icon('play', { size: 15 }), hasRun ? ' Optimasi ulang' : ' Optimasi sekarang'),
-        h('a.btn.btn--lg', { href: '#/profile' }, icon('profile', { size: 15 }), ' Atur profil'),
-        h('a.btn.btn--lg', { href: '#/inventory' }, icon('plus', { size: 15 }), ' Tambah stok'),
-        h('button.btn.btn--lg', {
-          type: 'button', id: 'dash-tour',
-          on: { click: () => openOnboarding({ restart: true }) },
-        }, icon('book', { size: 15 }), ' Panduan'),
-      ),
+        'Tiga langkah singkat. Semua angka dihitung mesin Rust/WebAssembly '
+        + 'di peramban ini, bukan ditebak.'),
       h('div.hero__meta', {},
         h('span.hero__meta-item', {}, h('b', {}, profile.name)),
         h('span.hero__meta-item', {}, `${profile.period_days} hari`),
         h('span.hero__meta-item', {}, `${profile.household_size} orang`),
         h('span.hero__meta-item', {}, `${profile.meals_per_day}× makan/hari`),
         h('span.hero__meta-item', {}, rupiah(profile.budget_idr)),
+        envelope ? statusBadge(envelope) : null,
       ),
-    ),
-    h('div.hero__aside', { 'aria-label': 'Ringkasan kemampuan' },
-      h('div.hero__aside-head', {}, 'Yang dihitung OPTIMUS'),
-      h('ul.hero__pills', {},
-        ...[
-          ['cart', 'Belanja sesuai anggaran', 'Daftar beli dari kebutuhan riil'],
-          ['calendar', 'Rencana menu periode', 'Menu 7 hari, bisa disesuaikan'],
-          ['inventory', 'FEFO stok bahan', 'Pakai yang dekat kedaluwarsa dulu'],
-          ['waste', 'Sampah & biaya', 'Perkiraan rencana vs catatan aktual'],
-        ].map(([ic, label, sub]) =>
-          h('li.hero__pill', {},
-            h('span.hero__pill-icon', {}, icon(ic, { size: 16 })),
-            h('span.hero__pill-body', {},
-              h('span.hero__pill-title', {}, label),
-              h('span.hero__pill-sub', {}, sub)),
-          ))),
     ),
   );
 }
 
-function featureSection() {
+function simpleStep(n, { title, text, href, cta, done = false, optional = false }) {
+  return h('li.simple-step', { dataset: { done: done ? '1' : '0' } },
+    h('span.simple-step__num', { 'aria-hidden': 'true' },
+      done ? icon('check', { size: 15 }) : String(n)),
+    h('div.simple-step__body', {},
+      h('div.simple-step__title', {},
+        title,
+        optional ? h('span.simple-step__tag', {}, 'opsional') : null,
+      ),
+      h('p.simple-step__text', {}, text),
+    ),
+    h('a.btn.btn--sm', { href }, cta),
+  );
+}
+
+function simpleRunStep(ready) {
+  return h('li.simple-step.simple-step--run', { dataset: { done: ready ? '1' : '0' } },
+    h('span.simple-step__num', { 'aria-hidden': 'true' },
+      ready ? icon('check', { size: 15 }) : '3'),
+    h('div.simple-step__body', {},
+      h('div.simple-step__title', {}, 'Hitung sekarang'),
+      h('p.simple-step__text', {},
+        ready
+          ? 'Hasil terakhir sudah tersimpan. Hitung ulang kapan saja setelah data berubah.'
+          : 'Rencana belanja, menu, dan perkiraan sampah dalam satu tombol.'),
+    ),
+    h('button.btn.btn--primary', {
+      type: 'button', id: 'dash-run',
+      on: { click: runFromDashboard },
+    }, icon('play', { size: 15 }), ready ? ' Hitung ulang' : ' Hitung'),
+  );
+}
+
+function startCard(profile, envelope) {
+  const hasInventory = session.inventory.length > 0;
   return card({
-    title: 'Fitur utama',
-    hint: 'Semua modul terhubung ke data dan hasil optimasi yang sama.',
+    title: 'Mulai dari sini',
+    hint: 'Dua data ini cukup. Langkah ketiga menghitung sisanya.',
     body: [
-      h('div.feature-grid', {},
-        ...FEATURES.map((f) =>
-          h('a.feature-card', { href: f.href },
-            h('div.feature-card__icon', {}, icon(f.icon, { size: 18 })),
-            h('div.feature-card__body', {},
-              h('div.feature-card__title', {}, f.title),
-              h('p.feature-card__text', {}, f.text),
-            ),
-            h('div.feature-card__arrow', { 'aria-hidden': 'true' }, icon('chevronRight', { size: 15 })),
-          ))),
+      h('ol.simple-steps', {},
+        simpleStep(1, {
+          title: 'Profil rumah tangga',
+          text: `${profile.household_size} orang · ${profile.period_days} hari · ${rupiah(profile.budget_idr)}`,
+          href: '#/profile',
+          cta: 'Ubah',
+          done: true,
+        }),
+        simpleStep(2, {
+          title: 'Stok di rumah',
+          text: hasInventory
+            ? `${session.inventory.length} bahan tercatat.`
+            : 'Belum ada stok. Boleh dilewati dan diisi nanti.',
+          href: '#/inventory',
+          cta: hasInventory ? 'Ubah' : 'Catat',
+          done: hasInventory,
+          optional: true,
+        }),
+        simpleRunStep(!!envelope),
+      ),
     ],
   });
+}
+
+function resultSummary(envelope, shown) {
+  if (!envelope) {
+    return alert({
+      tone: 'info',
+      title: 'Belum ada hasil',
+      body: 'Tekan "Hitung" pada langkah 3. Tidak perlu mengisi menu lebih dulu — '
+        + 'perencana dan mesin akan menyusun sisanya.',
+    });
+  }
+
+  const budget = shown.budget;
+  const coverage = shown.coverage;
+  return card({
+    title: 'Hasil terakhir',
+    hint: 'Angka dari mesin, bukan perkiraan tampilan.',
+    body: [
+      verdict(envelope),
+      budget
+        ? h('div.mt-4', {}, kpi(
+            stat('Belanja direncanakan', rupiah(budget.planned_cost_idr)),
+            stat('Sisa anggaran', rupiah(budget.headroom_idr)),
+            stat('Cakupan', pct(coverage ? coverage.covered_pct : 0)),
+          ))
+        : null,
+      h('div.row.mt-4', {},
+        h('a.btn', { href: '#/budget' }, icon('cart', { size: 15 }), ' Lihat rencana'),
+        h('a.btn', { href: '#/waste' }, icon('edit', { size: 15 }), ' Catat aktual'),
+      ),
+    ],
+  });
+}
+
+function advancedSections(profile, envelope, shown) {
+  return [
+    envelope && envelope.status === 'invalid' && envelope.violations.length
+      ? alert({
+          tone: 'warn',
+          title: `${envelope.violations.length} masalah pada data input`,
+          body: envelope.violations.slice(0, 4)
+            .map((v) => `${v.field || 'data'}: ${v.message}`).join(' · '),
+        })
+      : null,
+
+    card({
+      title: 'Ringkasan periode berjalan',
+      hint: `${profile.period_days} hari · ${profile.household_size} orang · ${profile.meals_per_day} makan/hari`,
+      body: [kpiRow(shown, profile)],
+    }),
+
+    shown.budget
+      ? card({
+          title: 'Penggunaan anggaran',
+          hint: shown.budget.binding
+            ? 'Anggaran mengikat: menambah anggaran akan meningkatkan cakupan.'
+            : 'Anggaran belum mengikat — masih ada ruang.',
+          body: [
+            budgetChart(shown) || h('p.muted.tiny', {}, 'Belum ada angka belanja.'),
+            h('div.mt-3', {},
+              meter({
+                name: 'Utilisasi anggaran',
+                value: shown.budget.utilization,
+                max: 1,
+                display: `${pct(shown.budget.utilization)} · ${rupiah(shown.budget.planned_cost_idr)}`,
+                tone: shown.budget.utilization > 0.95 ? 'warn' : '',
+              })),
+          ],
+        })
+      : null,
+
+    h('div.grid.grid--2', {},
+      card({
+        title: 'Belanja terbesar',
+        hint: 'Sumber: keputusan program linier pada optimasi terakhir',
+        body: [spendingChart(shown) || emptyState({
+          iconName: 'cart',
+          title: 'Belum ada daftar belanja',
+          text: 'Jalankan optimasi untuk menghasilkan daftar belanja di bawah anggaran.',
+        })],
+      }),
+      card({
+        title: 'Nilai stok per kategori',
+        body: [categoryChart() || emptyState({
+          iconName: 'inventory',
+          title: 'Inventori kosong',
+          text: 'Tambahkan stok agar nilainya tampil di sini.',
+          action: h('a.btn', { href: '#/inventory' }, 'Buka Inventori'),
+        })],
+      }),
+    ),
+
+    card({
+      title: 'Perlu perhatian',
+      hint: 'Kedaluwarsa terdekat dan stok di bawah batas minimum',
+      body: [attentionList()],
+    }),
+
+    shown.notes && shown.notes.length
+      ? card({
+          title: 'Mengapa hasilnya begini',
+          hint: 'Penjelasan yang dihasilkan mesin untuk optimasi terakhir',
+          body: [notesList(shown.notes)],
+        })
+      : null,
+
+    envelope && shown.hasSolution
+      ? card({
+          title: 'Algoritma yang dijalankan',
+          body: [envelope.algorithm
+            ? algorithmPanel(envelope.algorithm, { stats: envelope.stats })
+            : h('p.muted.tiny', {}, '—')],
+        })
+      : null,
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -330,117 +451,23 @@ export function render() {
     || (stored && stored.envelope ? stored.envelope : null);
   const shown = envelope ? summarize(envelope) : summary;
 
-  const actions = [
-    h('button.btn.btn--primary', {
-      type: 'button',
-      id: 'dash-run',
-      on: { click: runFromDashboard },
-    }, icon('play', { size: 15 }), ' Optimasi sekarang'),
-    h('a.btn', { href: '#/inventory' }, icon('plus', { size: 15 }), ' Tambah stok'),
-    h('a.btn', { href: '#/waste' }, icon('edit', { size: 15 }), ' Catat sampah'),
-  ];
-
-  const body = h('div.stack', {},
+  return h('div.stack', {},
     heroSection(profile, envelope),
-    featureSection(),
-
-    // --- status ---------------------------------------------------------
-    envelope
-      ? h('div.stack.stack--tight', {},
-          verdict(envelope),
-          envelope.status === 'invalid' && envelope.violations.length
-            ? alert({
-                tone: 'warn',
-                title: `${envelope.violations.length} masalah pada data input`,
-                body: envelope.violations.slice(0, 4).map((v) => `${v.field || 'data'}: ${v.message}`).join(' · '),
-              })
-            : null,
-        )
-      : alert({
-          tone: 'info',
-          title: 'Belum ada optimasi pada sesi ini',
-          body: 'Isi profil & stok, lalu tekan "Optimasi sekarang" untuk menghitung rencana belanja, alokasi stok FEFO, dan perkiraan sampah.',
-        }),
-
-    // --- headline numbers ------------------------------------------------
-    card({
-      title: 'Ringkasan periode berjalan',
-      hint: profile
-        ? `${profile.period_days} hari · ${profile.household_size} orang · ${profile.meals_per_day} makan/hari`
-        : '',
-      body: [kpiRow(shown, profile)],
-    }),
-
-    // --- budget composition ---------------------------------------------
-    shown.budget
-      ? card({
-          title: 'Penggunaan anggaran',
-          hint: shown.budget.binding
-            ? 'Anggaran mengikat: menambah anggaran akan meningkatkan cakupan.'
-            : 'Anggaran belum mengikat — masih ada ruang.',
-          body: [
-            budgetChart(shown) || h('p.muted.tiny', {}, 'Belum ada angka belanja.'),
-            h('div.mt-3', {},
-              meter({
-                name: 'Utilisasi anggaran',
-                value: shown.budget.utilization,
-                max: 1,
-                display: `${pct(shown.budget.utilization)} · ${rupiah(shown.budget.planned_cost_idr)}`,
-                tone: shown.budget.utilization > 0.95 ? 'warn' : '',
-              })),
-          ],
-        })
-      : null,
-
-    // --- two column: spending + categories ------------------------------
-    h('div.grid.grid--2', {},
-      card({
-        title: 'Belanja terbesar',
-        hint: 'Sumber: keputusan program linier pada optimasi terakhir',
-        body: [spendingChart(shown) || emptyState({
-          iconName: 'cart',
-          title: 'Belum ada daftar belanja',
-          text: 'Jalankan optimasi untuk menghasilkan daftar belanja di bawah anggaran.',
-        })],
-      }),
-      card({
-        title: 'Nilai stok per kategori',
-        body: [categoryChart() || emptyState({
-          iconName: 'inventory',
-          title: 'Inventori kosong',
-          text: 'Tambahkan stok agar nilainya tampil di sini.',
-          action: h('a.btn', { href: '#/inventory' }, 'Buka Inventori'),
-        })],
-      }),
+    startCard(profile, envelope),
+    resultSummary(envelope, shown),
+    h('details.advanced', {},
+      h('summary.advanced__summary', {},
+        icon('layers', { size: 15 }),
+        h('span', {}, 'Rincian lengkap'),
+        h('span.advanced__hint', {}, 'KPI, grafik, catatan mesin'),
+        icon('chevronRight', { size: 14, cls: 'advanced__chev' }),
+      ),
+      h('div.stack.advanced__body', {},
+        ...advancedSections(profile, envelope, shown),
+      ),
     ),
-
-    // --- attention -------------------------------------------------------
-    card({
-      title: 'Perlu perhatian',
-      hint: 'Kedaluwarsa terdekat dan stok di bawah batas minimum',
-      body: [attentionList()],
-    }),
-
-    // --- explanation -----------------------------------------------------
-    shown.notes && shown.notes.length
-      ? card({
-          title: 'Mengapa hasilnya begini',
-          hint: 'Penjelasan yang dihasilkan mesin untuk optimasi terakhir',
-          body: [notesList(shown.notes)],
-        })
-      : null,
-
-    shown.hasSolution
-      ? card({
-          title: 'Algoritma yang dijalankan',
-          body: [envelope.algorithm
-            ? algorithmPanel(envelope.algorithm, { stats: envelope.stats })
-            : h('p.muted.tiny', {}, '—')],
-        })
-      : null,
   );
 
-  return h('div.stack', {}, body);
 }
 
 // ---------------------------------------------------------------------------
