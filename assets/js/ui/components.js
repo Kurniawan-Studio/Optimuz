@@ -263,6 +263,54 @@ export function checkbox({ label, sub = '', checked = false, name = '', on = {} 
   );
 }
 
+/**
+ * Accessible radio-card group. Native radios keep arrow-key navigation and
+ * form semantics; the card is only the visual shell around them.
+ *
+ * @param {{name: string, value?: string, label?: string,
+ *          options: {value: string, title: string, text?: string, meta?: string,
+ *                    badgeText?: string, badgeTone?: string}[],
+ *          onChange?: (value: string) => void, columns?: number}} spec
+ */
+export function choiceCards({
+  name, value = '', label = 'Pilihan', options = [], onChange = null, columns = 2,
+}) {
+  const wrap = h(`fieldset.choicecards.choicecards--${columns}`, {
+    'aria-label': label,
+  });
+  if (label) wrap.appendChild(h('legend.choicecards__legend', {}, label));
+
+  for (const opt of options) {
+    const id = `choice-${name}-${String(opt.value).replace(/[^a-z0-9_-]+/gi, '-')}`;
+    const input = h('input.choicecard__input', {
+      type: 'radio',
+      name,
+      value: String(opt.value),
+      id,
+      checked: String(opt.value) === String(value),
+      on: {
+        change: (e) => {
+          if (e.target.checked && typeof onChange === 'function') onChange(opt.value);
+        },
+      },
+    });
+    const cardNode = h('label.choicecard', { for: id, dataset: { tone: opt.tone || '' } },
+      input,
+      h('span.choicecard__body', {},
+        h('span.choicecard__head', {},
+          h('span.choicecard__title', {}, opt.title),
+          opt.badgeText ? badge(opt.badgeText, opt.badgeTone || '') : null,
+        ),
+        opt.text ? h('span.choicecard__text', {}, opt.text) : null,
+        opt.meta ? h('span.choicecard__meta', {}, opt.meta) : null,
+      ),
+    );
+    wrap.appendChild(cardNode);
+  }
+
+  return wrap;
+}
+
 /** Segmented control: a small set of mutually exclusive buttons. */
 export function segmented({ items, value, onChange, label = 'Pilihan tampilan' }) {
   const wrap = h('div.segmented', { role: 'group', 'aria-label': label });

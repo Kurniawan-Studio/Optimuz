@@ -68,7 +68,7 @@ export async function loadEngine() {
       mod = imported;
 
       // A missing export means the glue and the binary are out of sync.
-      for (const required of ['household_optimize', 'household_analyze', 'engine_info']) {
+      for (const required of ['household_optimize', 'household_analyze', 'household_sensitivity', 'engine_info']) {
         if (typeof mod[required] !== 'function') {
           throw new Error(`Ekspor engine "${required}" tidak ditemukan pada bundel WASM.`);
         }

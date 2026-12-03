@@ -530,6 +530,7 @@ pub fn analyze(input: &HouseholdInput) -> SolveEnvelope<HouseholdAnalysis> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
+    let reorder = reorder_lines(&low_stock, &run.prices);
     let analysis = HouseholdAnalysis {
         context: context_of(&run, input),
         metrics,
@@ -537,6 +538,7 @@ pub fn analyze(input: &HouseholdInput) -> SolveEnvelope<HouseholdAnalysis> {
         expiring,
         lots,
         by_category: by_category_values,
+        reorder,
     };
 
     env.stats.time_ms = timer.elapsed();
@@ -548,6 +550,37 @@ pub fn analyze(input: &HouseholdInput) -> SolveEnvelope<HouseholdAnalysis> {
         "Semua angka berasal langsung dari data yang dimasukkan: nilai persediaan = jumlah × harga beli tercatat, prioritas kedaluwarsa = selisih hari dari tanggal rujukan.",
     )
     .with_solution(analysis)
+}
+
+/// Turns "below minimum" lines into a restock suggestion priced at the
+/// recorded unit price. The engine never invents a market price: when no price
+/// is recorded the estimate is 0 and the row says so through its amount.
+fn reorder_lines(
+    low_stock: &[LowStockLine],
+    prices: &BTreeMap<String, f64>,
+) -> Vec<ReorderLine> {
+    let mut lines: Vec<ReorderLine> = low_stock
+        .iter()
+        .filter(|line| line.deficit > EPS)
+        .map(|line| {
+            let unit_price = prices.get(&line.ingredient_id).copied().unwrap_or(0.0);
+            ReorderLine {
+                ingredient_id: line.ingredient_id.clone(),
+                name: line.name.clone(),
+                unit: line.unit.clone(),
+                qty: line.deficit,
+                min_stock: line.min_stock,
+                estimated_cost_idr: line.deficit * unit_price,
+            }
+        })
+        .collect();
+    lines.sort_by(|a, b| {
+        b.estimated_cost_idr
+            .partial_cmp(&a.estimated_cost_idr)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.name.cmp(&b.name))
+    });
+    lines
 }
 
 // ---------------------------------------------------------------------------
@@ -592,13 +625,17 @@ pub fn optimize(input: &HouseholdInput) -> SolveEnvelope<HouseholdSolution> {
         expiry: &run.expiry,
         today_day: run.today_day,
         period_days: input.profile.period_days,
+        policy: &input.planner,
     };
 
     let plan_generated = input.menu.is_empty();
-    let menu: Vec<MenuEntry> = if plan_generated {
+    let (menu, plan_stats): (Vec<MenuEntry>, PlanStats) = if plan_generated {
         plan::plan_menu(&planner_ctx)
     } else {
-        input.menu.clone()
+        let menu = input.menu.clone();
+        let slots_total = input.profile.period_days * input.profile.meals_per_day;
+        let stats = plan::menu_stats(&menu, slots_total, "manual", false);
+        (menu, stats)
     };
 
     if menu.is_empty() {
@@ -986,6 +1023,7 @@ pub fn optimize(input: &HouseholdInput) -> SolveEnvelope<HouseholdSolution> {
         lp_lower_bound: purchase.lp_lower_bound,
         integrality_gap: purchase.integrality_gap,
         plan_generated,
+        plan_stats,
     };
 
     env.stats.time_ms = timer.elapsed();
@@ -1035,6 +1073,123 @@ pub fn optimize(input: &HouseholdInput) -> SolveEnvelope<HouseholdSolution> {
 
     env.finish(status, &headline, &explanation)
         .with_solution(solution)
+}
+
+/// Budget sensitivity sweep: re-solves the full pipeline at several budget
+/// multipliers. Every point is a complete engine run — never an interpolation
+/// or a browser-side estimate — so the table can be trusted as "what the same
+/// household would get with this budget".
+pub fn sensitivity(req: &SensitivityInput) -> SolveEnvelope<SensitivityReport> {
+    let algorithm = AlgorithmInfo {
+        id: "budget_sensitivity".into(),
+        name: "Sapuan Sensitivitas Anggaran".into(),
+        description: "Menjalankan ulang seluruh pipeline optimasi pada beberapa tingkat anggaran untuk menunjukkan bagaimana cakupan, belanja, dan risiko sampah berubah.".into(),
+        complexity: "O(K · biaya satu optimasi), K = jumlah titik anggaran".into(),
+        guarantees: "Setiap titik adalah hasil solver penuh pada anggaran tersebut, bukan interpolasi. Status tiap titik mengikuti status optimasi aslinya.".into(),
+    };
+
+    let mut env: SolveEnvelope<SensitivityReport> =
+        SolveEnvelope::base("household_sensitivity", Sense::Minimize, algorithm);
+    let timer = Timer::start();
+
+    let factors = if req.factors.is_empty() {
+        vec![0.75, 1.0, 1.25]
+    } else {
+        req.factors.clone()
+    };
+
+    let mut violations = validate(&req.input);
+    for (i, factor) in factors.iter().enumerate() {
+        if !factor.is_finite() || *factor < 0.0 {
+            violations.push(Violation {
+                code: "BAD_BUDGET_FACTOR".into(),
+                field: format!("factors[{i}]"),
+                message: "Faktor anggaran harus angka nol atau lebih.".into(),
+                severity: Severity::Error,
+            });
+        }
+    }
+    env.violations = violations.clone();
+    if has_errors(&violations) {
+        return env.finish(
+            SolveStatus::Invalid,
+            "Permintaan sapuan tidak valid.",
+            "Perbaiki pelanggaran di bawah, lalu jalankan sapuan ulang. Tidak ada titik anggaran yang dihitung dari data rusak.",
+        );
+    }
+
+    let baseline = req.input.profile.budget_idr;
+    let mut points: Vec<SensitivityPoint> = Vec::with_capacity(factors.len());
+
+    for factor in factors {
+        let mut scaled = req.input.clone();
+        scaled.profile.budget_idr = (baseline * factor).max(0.0);
+        scaled.options.record_steps = false;
+        let out = optimize(&scaled);
+
+        let point = if let Some(sol) = out.solution.as_ref() {
+            SensitivityPoint {
+                budget_idr: scaled.profile.budget_idr,
+                budget_factor: factor,
+                status: out.status,
+                feasible: out.feasible,
+                optimal: out.optimal,
+                planned_cost_idr: Some(sol.budget.planned_cost_idr),
+                headroom_idr: Some(sol.budget.headroom_idr),
+                coverage_pct: Some(sol.coverage.covered_pct),
+                waste_value_idr: Some(sol.metrics.expired_value_idr),
+                unfunded_count: Some(sol.coverage.unfunded_count),
+                message: out.message.clone(),
+            }
+        } else {
+            SensitivityPoint {
+                budget_idr: scaled.profile.budget_idr,
+                budget_factor: factor,
+                status: out.status,
+                feasible: out.feasible,
+                optimal: out.optimal,
+                planned_cost_idr: None,
+                headroom_idr: None,
+                coverage_pct: None,
+                waste_value_idr: None,
+                unfunded_count: None,
+                message: out.message.clone(),
+            }
+        };
+        points.push(point);
+    }
+
+    points.sort_by(|a, b| {
+        a.budget_idr
+            .partial_cmp(&b.budget_idr)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let baseline_coverage_pct = points
+        .iter()
+        .find(|p| (p.budget_factor - 1.0).abs() < 1e-9)
+        .or_else(|| points.first())
+        .and_then(|p| p.coverage_pct);
+
+    let report = SensitivityReport {
+        baseline_budget_idr: baseline,
+        baseline_coverage_pct,
+        points,
+    };
+
+    env.stats.time_ms = timer.elapsed();
+    env.stats.input_size = report.points.len() as u64;
+    let successes = report.points.iter().filter(|p| p.feasible).count();
+    env.finish(
+        SolveStatus::Optimal,
+        &format!(
+            "{} dari {} titik anggaran menghasilkan rencana layak.",
+            successes,
+            report.points.len()
+        ),
+        "Setiap baris dihitung dengan solver yang sama seperti optimasi utama. Baseline adalah anggaran yang sedang aktif pada profil.",
+    )
+    .with_solution(report)
 }
 
 /// Helper so waste lines sort by expiry without carrying the raw day number.

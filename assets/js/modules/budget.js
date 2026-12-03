@@ -15,13 +15,13 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import {
   pageHead, card, stat, kpi, verdict, badge, alert, emptyState,
-  segmented, table, notesList, algorithmPanel, statusBadge, meter,
+  segmented, table, notesList, algorithmPanel, statusBadge, statusLabel, meter,
   expiryChip, units, skeleton, kv,
 } from '../ui/components.js';
 import { stackedBar } from '../ui/charts.js';
 import { notify, announce, promptDialog } from '../ui/overlay.js';
 import { session, getProfile, saveScenario, removeRun } from '../core/session.js';
-import { runOptimize, summarize, lastRun, isSuccess, errorEnvelope } from '../core/engine.js';
+import { runOptimize, runSensitivity, summarize, lastRun, isSuccess, errorEnvelope } from '../core/engine.js';
 import { engineState } from '../core/wasm.js';
 import { rupiah, pct, num, ago } from '../core/format.js';
 import { navigate } from '../core/router.js';
@@ -39,6 +39,9 @@ export const iconName = 'budget';
 let envelope = null;
 /** Menu mode for the next run: 'auto' generates a plan, 'authored' uses yours. */
 let menuMode = 'auto';
+/** Last budget sensitivity sweep, kept alongside the main result. */
+let sensitivity = null;
+let sensitivityBusy = false;
 /** In-flight guard. Never cleared by `cleanup()` — see the note there. */
 let busy = false;
 let unsubscribe = null;
@@ -333,6 +336,196 @@ function requirementsCard(summary) {
   });
 }
 
+function planQualityCard(summary) {
+  const stats = summary.planStats;
+  if (!stats) return null;
+
+  const total = Number(stats.slots_total) || 0;
+  const filled = Number(stats.slots_filled) || 0;
+  const label = {
+    seimbang: 'Seimbang',
+    hemat: 'Hemat ketat',
+    stok: 'Selamatkan stok',
+    variasi: 'Variasi menu',
+    manual: 'Menu manual',
+  }[stats.strategy] || stats.strategy || '—';
+
+  return card({
+    title: 'Kualitas rencana konsumsi',
+    hint: 'Angka yang diukur mesin dari menu yang benar-benar dipakai',
+    body: [
+      h('div.row', {},
+        badge(`Strategi ${label}`, 'dark'),
+        badge(`${num(filled)}/${num(total)} slot terisi`, filled === total ? 'ok' : 'warn'),
+        badge(`${num(stats.distinct_meals)} masakan berbeda`, 'info'),
+        badge(`Maks. ${num(stats.max_repeats)}× pengulangan`),
+      ),
+      h('div.mt-3', {},
+        meter({
+          name: 'Slot makan terisi',
+          value: total ? filled / total : 0,
+          max: 1,
+          display: `${num(filled)} dari ${num(total)}`,
+          tone: filled === total ? '' : 'warn',
+        })),
+      h('p.tiny.muted.mt-3', {},
+        summary.planGenerated
+          ? 'Menu ini dibuat perencana heuristik (greedy + pencarian lokal). Status keseluruhan '
+            + '"Layak": rencana valid dan muat anggaran, tetapi bukan bukti optimum global.'
+          : 'Menu ini berasal dari pilihan Anda dan dipakai apa adanya. Optimasi hanya memilih '
+            + 'pembelian yang didanai di dalam anggaran.'),
+      stats.budget_limited
+        ? alert({
+            tone: 'warn',
+            title: 'Perencana sempat kehabisan ruang anggaran',
+            body: 'Ada slot yang tidak terisi karena anggaran tidak cukup untuk masakan kandidat. '
+              + 'Naikkan anggaran, longgarkan pantangan, atau tambah bahan murah untuk menutup slot.',
+          })
+        : null,
+    ],
+  });
+}
+
+function allocationsCard(summary) {
+  const rows = summary.allocations;
+  if (!rows.length) return null;
+
+  return card({
+    title: 'Urutan pakai stok (FEFO)',
+    hint: `${num(rows.length)} keputusan alokasi dari mesin — lot paling cepat kedaluwarsa dipakai lebih dulu`,
+    body: [
+      h('details', {},
+        h('summary', {}, `Tampilkan ${num(rows.length)} baris alokasi`),
+        h('div.mt-3', {}, table({
+          caption: 'Alokasi stok per lot dan hari konsumsi',
+          columns: [
+            { key: 'ingredient_id', label: 'Bahan' },
+            { key: 'lot_index', label: 'Lot', num: true, render: (r) => num(Number(r.lot_index) + 1) },
+            { key: 'qty', label: 'Jumlah', num: true, render: (r) => num(r.qty) },
+            { key: 'day', label: 'Hari', num: true, render: (r) => num(r.day) },
+            { key: 'expires_on', label: 'Kedaluwarsa', render: (r) => r.expires_on || '—' },
+            { key: 'reason', label: 'Alasan' },
+          ],
+          rows,
+          empty: 'Tidak ada alokasi stok.',
+          compact: true,
+          rowKey: (r, i) => `${r.ingredient_id}-${r.lot_index}-${r.day}-${i}`,
+        })),
+      ),
+    ],
+  });
+}
+
+function sensitivityBody() {
+  const btn = h('button.btn.btn--sm', {
+    type: 'button',
+    id: 'budget-sensitivity',
+    disabled: sensitivityBusy || busy || engineState() !== 'ready',
+    on: { click: runSensitivitySweep },
+  }, icon('flask', { size: 14 }), sensitivity ? ' Hitung ulang sapuan' : ' Uji 5 titik anggaran');
+
+  if (sensitivityBusy) {
+    return h('div.stack.stack--tight', {},
+      h('div.row', {}, h('span.spinner', { 'aria-hidden': 'true' }), 'Menjalankan solver pada setiap titik anggaran…'),
+      skeleton(3));
+  }
+
+  if (!sensitivity) {
+    return h('div.stack.stack--tight', {},
+      h('p.muted', {},
+        'Uji bagaimana cakupan, belanja, dan risiko sampah berubah jika anggaran dikurangi atau '
+        + 'ditambah. Setiap titik dihitung ulang penuh oleh solver yang sama, bukan interpolasi.'),
+      h('div.row', {}, btn),
+    );
+  }
+
+  if (sensitivity.status === 'invalid' || sensitivity.status === 'error') {
+    return h('div.stack.stack--tight', {},
+      alert({
+        tone: sensitivity.status === 'invalid' ? 'warn' : 'err',
+        title: 'Sapuan tidak dapat dihitung',
+        body: sensitivity.explanation || sensitivity.message,
+      }),
+      h('div.row', {}, btn),
+    );
+  }
+
+  const report = sensitivity.solution || {};
+  const points = report.points || [];
+  const rows = points.map((p) => ({ ...p }));
+  const tone = (status) => (status === 'optimal' ? 'ok' : status === 'feasible' ? 'info'
+    : status === 'infeasible' ? 'err' : 'warn');
+
+  return h('div.stack.stack--tight', {},
+    h('p.tiny.muted', {},
+      `Baseline ${rupiah(report.baseline_budget_idr)}. ` +
+      `Setiap baris adalah satu optimasi penuh; status mengikuti hasil solver pada anggaran itu.`),
+    table({
+      caption: 'Hasil sapuan sensitivitas anggaran',
+      columns: [
+        {
+          key: 'budget_idr',
+          label: 'Anggaran',
+          num: true,
+          render: (r) => h('span', {},
+            rupiah(r.budget_idr),
+            Number(r.budget_factor) === 1 ? h('span', {}, ' ', badge('Baseline', 'info')) : null),
+        },
+        {
+          key: 'budget_factor',
+          label: 'Faktor',
+          num: true,
+          render: (r) => `×${num(r.budget_factor, 2)}`,
+        },
+        {
+          key: 'planned_cost_idr',
+          label: 'Belanja',
+          num: true,
+          render: (r) => (r.planned_cost_idr === null ? '—' : rupiah(r.planned_cost_idr)),
+        },
+        {
+          key: 'coverage_pct',
+          label: 'Cakupan',
+          num: true,
+          render: (r) => (r.coverage_pct === null || r.coverage_pct === undefined
+            ? '—' : pct(r.coverage_pct)),
+        },
+        {
+          key: 'waste_value_idr',
+          label: 'Risiko sampah',
+          num: true,
+          render: (r) => (r.waste_value_idr === null || r.waste_value_idr === undefined
+            ? '—' : rupiah(r.waste_value_idr)),
+        },
+        {
+          key: 'unfunded_count',
+          label: 'Belum terdanai',
+          num: true,
+          render: (r) => (r.unfunded_count === null || r.unfunded_count === undefined
+            ? '—' : num(r.unfunded_count)),
+        },
+        {
+          key: 'status',
+          label: 'Status',
+          render: (r) => badge(statusLabel(r.status), tone(r.status)),
+        },
+      ],
+      rows,
+      empty: 'Tidak ada titik yang dihitung.',
+      rowKey: (r) => String(r.budget_factor),
+    }),
+    h('div.row', {}, btn),
+  );
+}
+
+function sensitivityCard() {
+  return card({
+    title: 'Sensitivitas anggaran',
+    hint: 'Rust menjalankan ulang seluruh pipeline pada beberapa tingkat anggaran',
+    body: [sensitivityBody()],
+  });
+}
+
 function remainingCard(summary) {
   const rows = summary.remaining;
   if (!rows.length) return null;
@@ -572,6 +765,8 @@ export function render() {
     showResult ? purchasesCard(summary) : null,
     showResult ? rejectedCard(summary) : null,
     showResult ? requirementsCard(summary) : null,
+    showResult ? planQualityCard(summary) : null,
+    showResult ? allocationsCard(summary) : null,
     showResult ? remainingCard(summary) : null,
     showResult ? wasteRiskCard(summary) : null,
     showResult && summary.notes.length
@@ -583,6 +778,7 @@ export function render() {
       : null,
     showResult ? algorithmCard(env, summary) : null,
     showResult ? stepsCard(env) : null,
+    sensitivityCard(),
     historyCard(),
   );
 
@@ -657,6 +853,32 @@ async function startRun() {
   }
 }
 
+async function runSensitivitySweep() {
+  if (sensitivityBusy || busy) return;
+  if (engineState() !== 'ready') {
+    notify.warn('Mesin optimasi belum siap', 'Muat ulang halaman, lalu jalankan sapuan lagi.');
+    return;
+  }
+
+  sensitivityBusy = true;
+  announce('Menghitung sensitivitas anggaran');
+  rerender();
+
+  try {
+    const env = await runSensitivity([0.5, 0.75, 1, 1.25, 1.5], { menu: menuMode });
+    sensitivity = env;
+    if (env.status === 'optimal') notify.ok('Sapuan selesai', env.message);
+    else notify.warn('Sapuan tidak lengkap', env.explanation || env.message);
+  } catch (err) {
+    console.error('[OPTIMUS] sapuan anggaran gagal', err);
+    sensitivity = errorEnvelope('household_sensitivity', err);
+    notify.err('Sapuan gagal', err.message);
+  } finally {
+    sensitivityBusy = false;
+    rerender();
+  }
+}
+
 async function saveAsScenario() {
   const env = currentEnvelope();
   const summary = summarize(env || {});
@@ -724,6 +946,8 @@ export function cleanup() {
   if (currentPath() !== route) {
     envelope = null;
     menuMode = 'auto';
+    sensitivity = null;
+    sensitivityBusy = false;
   }
   // `busy` is deliberately left alone: it is the in-flight guard, and clearing
   // it while `runOptimize` is still executing would let `onMount` start a

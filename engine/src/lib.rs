@@ -18,6 +18,7 @@ pub fn engine_info() -> types::EngineInfo {
         solvers: vec![
             "household_optimize".to_string(),
             "household_analyze".to_string(),
+            "household_sensitivity".to_string(),
             "linear_program".to_string(),
         ],
     }
@@ -139,6 +140,15 @@ mod wasm_api {
         match from_js::<household::types::HouseholdInput>(&input) {
             Ok(v) => to_js(&household::analyze(&v)),
             Err(e) => malformed("household_analyze", e),
+        }
+    }
+
+    /// Budget sensitivity sweep: full re-solves at several budget levels.
+    #[wasm_bindgen]
+    pub fn household_sensitivity(input: JsValue) -> JsValue {
+        match from_js::<household::types::SensitivityInput>(&input) {
+            Ok(v) => to_js(&household::sensitivity(&v)),
+            Err(e) => malformed("household_sensitivity", e),
         }
     }
 

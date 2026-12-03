@@ -361,10 +361,72 @@ function main(eng) {
   const catSum = analysis.solution.by_category.reduce((s, c) => s + c.value_idr, 0);
   is(catSum, 27_000, 'kategori menjumlah ke total');
 
+  const reorder = analysis.solution.reorder;
+  is(reorder.length, 1, 'hanya bahan di bawah minimum yang diusulkan');
+  is(reorder[0].ingredient_id, 'minyak', 'minyak perlu ditambah');
+  is(reorder[0].qty, 1, 'kekurangan minyak 1 liter');
+  is(reorder[0].estimated_cost_idr, 18_000, 'estimasi memakai harga tercatat');
+  ok(!analysis.solution.reorder.some((r) => r.ingredient_id === 'garam'),
+    'bahan tanpa batas minimum tidak masuk usulan');
+
   const emptyAnalysis = eng.household_analyze(sample({ inventory: [] }));
   is(emptyAnalysis.status, 'optimal', 'inventori kosong tetap optimal');
   is(emptyAnalysis.solution.lots.length, 0, 'tidak ada lot');
   is(emptyAnalysis.solution.metrics.inventory_value_idr, 0, 'nilai 0');
+
+  section('Strategi perencana dan statistik rencana');
+  for (const strategy of ['seimbang', 'hemat', 'stok', 'variasi']) {
+    const planned = eng.household_optimize(sample({
+      planner: { strategy, variety: 1 },
+    }));
+    ok(planned.feasible, `${strategy}: rencana layak (status ${planned.status})`);
+    is(planned.solution.plan_generated, true, `${strategy}: menu dihasilkan mesin`);
+    is(planned.solution.plan_stats.strategy, strategy, `${strategy}: strategi dilaporkan apa adanya`);
+    is(planned.solution.plan_stats.slots_total, 21, `${strategy}: total slot 7 hari × 3`);
+    ok(planned.solution.plan_stats.slots_filled <= 21, `${strategy}: slot terisi tidak lebih dari total`);
+    ok(planned.solution.plan_stats.distinct_meals >= 1, `${strategy}: ada masakan berbeda`);
+    ok(planned.solution.budget.planned_cost_idr <= 500_000 + 1e-6, `${strategy}: tetap dalam anggaran`);
+  }
+  const manual = eng.household_optimize(sample({
+    menu: [
+      { day: 1, meal_id: 'nasi', servings: 4 },
+      { day: 2, meal_id: 'sup', servings: 4 },
+    ],
+  }));
+  is(manual.solution.plan_generated, false, 'menu pengguna dipakai apa adanya');
+  is(manual.solution.plan_stats.strategy, 'manual', 'menu pengguna dilabeli manual');
+  is(manual.solution.plan_stats.slots_filled, 2, 'dua slot pengguna terhitung');
+
+  section('Sapuan sensitivitas menghitung ulang tiap titik');
+  const sweep = eng.household_sensitivity({
+    input: sample(),
+    factors: [1.5, 0.5, 1],
+  });
+  is(sweep.status, 'optimal', `sapuan selesai (status ${sweep.status})`);
+  is(sweep.solution.baseline_budget_idr, 500_000, 'anggaran baseline dilaporkan');
+  is(sweep.solution.points.length, 3, 'tiga titik dihitung');
+  const budgets = sweep.solution.points.map((p) => p.budget_idr);
+  is(JSON.stringify(budgets), JSON.stringify([250_000, 500_000, 750_000]), 'titik diurutkan menurut anggaran');
+  for (const point of sweep.solution.points) {
+    is(point.budget_idr, 500_000 * point.budget_factor, `faktor ${point.budget_factor} menskalakan anggaran`);
+    if (point.feasible) {
+      ok(point.planned_cost_idr <= point.budget_idr + 1e-6,
+        `faktor ${point.budget_factor}: belanja tidak melebihi anggaran titik`);
+    } else {
+      is(point.planned_cost_idr, null, `faktor ${point.budget_factor}: titik gagal tidak mengarang biaya`);
+    }
+  }
+  const baselinePoint = sweep.solution.points.find((p) => p.budget_factor === 1);
+  is(sweep.solution.baseline_coverage_pct, baselinePoint.coverage_pct, 'cakupan baseline cocok');
+
+  const badSweep = eng.household_sensitivity({
+    input: sample(),
+    factors: [1, -0.25],
+  });
+  is(badSweep.status, 'invalid', 'faktor negatif ditolak');
+  ok(badSweep.violations.some((v) => v.code === 'BAD_BUDGET_FACTOR' && v.field === 'factors[1]'),
+    'pelanggaran faktor terstruktur');
+  ok(badSweep.solution == null, 'tidak ada titik dihitung dari data rusak');
 
   section('Input besar tetap selesai dalam batas langkah');
   const bigInventory = Array.from({ length: 40 }, (_, i) =>

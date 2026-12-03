@@ -16,7 +16,7 @@ import { icon } from './ui/icons.js';
 import { notify, announce, confirmDialog } from './ui/overlay.js';
 import { bus } from './core/events.js';
 import { startRouter, navigate, route, currentRoute, refresh } from './core/router.js';
-import { loadEngine, onEngineState, engineInfo } from './core/wasm.js';
+import { loadEngine, onEngineState } from './core/wasm.js';
 import {
   initSession, loadFlags, session, getProfile, createProfile,
   SETTINGS, setFlag,
@@ -210,7 +210,6 @@ function wireShell() {
 
 function wireEngineChip() {
   const chip = $('#engine-chip');
-  const footer = $('#footer-engine');
   if (!chip) return;
 
   onEngineState(({ state, error }) => {
@@ -224,21 +223,6 @@ function wireEngineChip() {
     chip.title = state === 'error'
       ? (error ? error.message : 'Mesin optimasi gagal dimuat')
       : 'Status mesin optimasi (Rust → WebAssembly)';
-
-    if (footer) {
-      if (state === 'ready') {
-        try {
-          const info = engineInfo();
-          footer.textContent = `${info.name} v${info.version} · ${info.schema}`;
-        } catch {
-          footer.textContent = 'Mesin siap';
-        }
-      } else if (state === 'error') {
-        footer.textContent = 'Mesin tidak tersedia';
-      } else {
-        footer.textContent = 'Memuat mesin…';
-      }
-    }
   });
 }
 

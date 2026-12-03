@@ -676,6 +676,31 @@ function analyzeCard() {
       })],
     }));
 
+    const reorder = sol.reorder || [];
+    body.push(card({
+      title: 'Usulan penambahan stok',
+      hint: 'Kekurangan terhadap batas minimum, dinilai dengan harga yang Anda catat',
+      sunk: true,
+      body: [
+        table({
+          columns: [
+            { key: 'name', label: 'Bahan' },
+            { key: 'qty', label: 'Usulan', num: true, render: (r) => num(r.qty) },
+            { key: 'unit', label: 'Satuan' },
+            { key: 'min_stock', label: 'Minimum', num: true, render: (r) => num(r.min_stock) },
+            { key: 'estimated_cost_idr', label: 'Estimasi', num: true, render: (r) => rupiah(r.estimated_cost_idr) },
+          ],
+          rows: reorder,
+          empty: 'Tidak ada bahan di bawah batas minimum yang perlu ditambah.',
+          compact: true,
+          caption: 'Usulan penambahan stok beserta estimasi pada harga tercatat',
+        }),
+        h('p.muted.tiny.mt-3', {},
+          'Estimasi = kekurangan × harga satuan yang tercatat di profil ini. '
+          + 'Jika harga belum dicatat, estimasi tampil Rp 0 — bukan harga pasar.'),
+      ],
+    }));
+
     const categories = (sol.by_category || []).map((c) => ({
       label: c.category,
       value: Number(c.value_idr) || 0,

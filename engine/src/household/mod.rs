@@ -19,4 +19,4 @@ pub mod plan;
 pub mod purchase;
 pub mod types;
 
-pub use optimize::{analyze, optimize};
+pub use optimize::{analyze, optimize, sensitivity};

@@ -37,6 +37,8 @@ import {
  * @property {string[]} exclusions     ingredient ids, never planned/bought
  * @property {number} coverage_priority beta, >= 0 (default 0.25)
  * @property {number} risk_days        days-before-expiry "at risk" window
+ * @property {'seimbang'|'hemat'|'stok'|'variasi'} planner_strategy
+ * @property {number} planner_variety  repetition penalty multiplier, 0..3
  * @property {string} created_at
  * @property {string} updated_at
  */
@@ -77,6 +79,8 @@ export const DEFAULTS = {
   budget_idr: 500_000,
   coverage_priority: 0.25,
   risk_days: 3,
+  planner_strategy: 'seimbang',
+  planner_variety: 1,
 };
 
 // ---------------------------------------------------------------------------
@@ -216,6 +220,8 @@ function blankProfile(name = 'Rumah tangga saya') {
     exclusions: [],
     coverage_priority: DEFAULTS.coverage_priority,
     risk_days: DEFAULTS.risk_days,
+    planner_strategy: DEFAULTS.planner_strategy,
+    planner_variety: DEFAULTS.planner_variety,
     created_at: t,
     updated_at: t,
   };
@@ -637,6 +643,10 @@ export function buildInput(opts = {}) {
       preferences: Array.isArray(profile.preferences) ? profile.preferences.slice() : [],
       exclusions: Array.isArray(profile.exclusions) ? profile.exclusions.slice() : [],
       coverage_priority: Number(profile.coverage_priority ?? DEFAULTS.coverage_priority),
+      planner: {
+        strategy: String(profile.planner_strategy || DEFAULTS.planner_strategy),
+        variety: Number(profile.planner_variety ?? DEFAULTS.planner_variety),
+      },
     },
     inventory,
     meals,

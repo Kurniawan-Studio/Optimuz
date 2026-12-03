@@ -219,13 +219,18 @@ function attentionList() {
 // ---------------------------------------------------------------------------
 
 function heroSection(profile, envelope) {
+  const perPersonDay = profile.period_days > 0 && profile.household_size > 0
+    ? rupiah(profile.budget_idr / profile.period_days / profile.household_size)
+    : '—';
   return h('section.card.hero.hero--simple', {},
     h('div.hero__main', {},
       h('p.eyebrow', {}, 'Dashboard · OPTIMUS'),
-      h('h1.hero__title#dash-title', {}, 'Hitung belanja rumah tangga.'),
+      h('h1.hero__title#dash-title', {}, 'Rencana belanja dihitung dari isi dapur Anda.'),
       h('p.hero__sub', {},
-        'Isi data rumah, catat bahan, lalu tekan Hitung. '
-        + 'Sisanya dihitung otomatis.'),
+        envelope
+          ? 'Hasil terakhir sudah tersimpan. Perbarui stok atau anggaran, lalu hitung ulang bila ada yang berubah.'
+          : `Anggaran ${rupiah(profile.budget_idr)} untuk ${profile.period_days} hari `
+            + `dan ${profile.household_size} orang setara ${perPersonDay} per orang per hari (turunan, bukan harga pasar).`),
       h('div.hero__meta', {},
         h('span.hero__meta-item', {}, h('b', {}, profile.name)),
         h('span.hero__meta-item', {}, `${profile.period_days} hari`),
@@ -260,11 +265,11 @@ function simpleRunStep(ready) {
     h('span.simple-step__num', { 'aria-hidden': 'true' },
       ready ? icon('check', { size: 15 }) : '3'),
     h('div.simple-step__body', {},
-      h('div.simple-step__title', {}, icon('play', { size: 14 }), 'Hitung sekarang'),
+      h('div.simple-step__title', {}, icon('play', { size: 14 }), 'Hitung rencana ini'),
       h('p.simple-step__text', {},
         ready
-          ? 'Hasil sudah tersimpan. Tekan Hitung lagi kalau ada data yang berubah.'
-          : 'Aplikasi menyusun menu dan daftar belanja untukmu.'),
+          ? 'Hasil tersimpan. Tekan lagi setelah mengubah profil, stok, atau menu.'
+          : 'Mesin menyusun menu, memakai stok paling cepat kedaluwarsa, lalu memilih belanja dalam anggaran.'),
     ),
     h('button.btn.btn--primary', {
       type: 'button', id: 'dash-run',
@@ -276,8 +281,8 @@ function simpleRunStep(ready) {
 function startCard(profile, envelope) {
   const hasInventory = session.inventory.length > 0;
   return card({
-    title: 'Mulai dari sini',
-    hint: 'Cukup isi dua hal ini, lalu tekan Hitung.',
+    title: 'Tiga hal yang menentukan hasil',
+    hint: 'Profil dan stok cukup diisi sekali; menu bisa diatur belakangan.',
     actions: [
       h('button.btn.btn--sm', {
         type: 'button',
@@ -287,20 +292,21 @@ function startCard(profile, envelope) {
     body: [
       h('ol.simple-steps', {},
         simpleStep(1, {
-          title: 'Data rumah',
-          text: `${profile.household_size} orang · ${profile.period_days} hari · ${rupiah(profile.budget_idr)}`,
+          title: 'Profil dan anggaran',
+          text: `${profile.household_size} orang · ${profile.period_days} hari · `
+            + `${profile.meals_per_day}× makan/hari · ${rupiah(profile.budget_idr)}`,
           href: '#/profile',
-          cta: 'Ubah',
+          cta: 'Ubah profil',
           iconName: 'profile',
           done: true,
         }),
         simpleStep(2, {
-          title: 'Bahan di rumah',
+          title: 'Stok yang masih ada',
           text: hasInventory
-            ? `${session.inventory.length} bahan tercatat.`
-            : 'Belum ada bahan. Boleh dilewati dan diisi nanti.',
+            ? `${session.inventory.length} lot tercatat. Tanggal kedaluwarsa memengaruhi urutan pakai.`
+            : 'Boleh kosong. Isi hanya barang yang benar-benar ada agar alokasi FEFO akurat.',
           href: '#/inventory',
-          cta: hasInventory ? 'Ubah' : 'Catat',
+          cta: hasInventory ? 'Periksa stok' : 'Tambah stok',
           iconName: 'inventory',
           done: hasInventory,
           optional: true,
@@ -315,16 +321,18 @@ function resultSummary(envelope, shown) {
   if (!envelope) {
     return alert({
       tone: 'info',
-      title: 'Belum ada hasil',
-      body: 'Tekan "Hitung" di langkah 3. Kamu tidak perlu mengisi menu dulu.',
+      title: 'Belum ada hitungan untuk profil ini',
+      body: 'Tekan "Hitung" di langkah 3. Menu tidak perlu disusun dulu — mesin akan membuat rencana '
+        + 'dari profil, stok, dan harga yang tercatat.',
     });
   }
 
   const budget = shown.budget;
   const coverage = shown.coverage;
+  const stats = shown.planStats;
   return card({
-    title: 'Hasil terakhir',
-    hint: 'Angka dari hitungan, bukan tebakan.',
+    title: 'Hasil hitungan terakhir',
+    hint: 'Semua angka berasal dari engine; tidak ada perkiraan yang dikarang di browser.',
     body: [
       verdict(envelope),
       budget
@@ -334,9 +342,17 @@ function resultSummary(envelope, shown) {
             stat('Cakupan', pct(coverage ? coverage.covered_pct : 0)),
           ))
         : null,
+      stats
+        ? h('div.row.mt-3', {},
+            badge(`Strategi ${{ seimbang: 'seimbang', hemat: 'hemat ketat', stok: 'selamatkan stok', variasi: 'variasi menu', manual: 'menu manual' }[stats.strategy] || stats.strategy}`, 'dark'),
+            badge(`${num(stats.slots_filled)}/${num(stats.slots_total)} slot terisi`,
+              stats.slots_filled === stats.slots_total ? 'ok' : 'warn'),
+            badge(`${num(stats.distinct_meals)} masakan berbeda`, 'info'),
+          )
+        : null,
       h('div.row.mt-4', {},
-        h('a.btn', { href: '#/budget' }, icon('cart', { size: 15 }), ' Lihat rencana'),
-        h('a.btn', { href: '#/waste' }, icon('edit', { size: 15 }), ' Catat aktual'),
+        h('a.btn', { href: '#/budget' }, icon('cart', { size: 15 }), ' Buka rencana belanja'),
+        h('a.btn', { href: '#/waste' }, icon('edit', { size: 15 }), ' Catat sampah aktual'),
       ),
     ],
   });

@@ -8,7 +8,7 @@
 use optimus_engine::household::date::{format_date, parse_date};
 use optimus_engine::household::fefo::{self, Lot};
 use optimus_engine::household::types::*;
-use optimus_engine::household::{analyze, optimize};
+use optimus_engine::household::{analyze, optimize, sensitivity};
 use optimus_engine::types::{SolveStatus, SolveOptions};
 use std::collections::BTreeMap;
 
@@ -74,6 +74,7 @@ fn input(profile: Profile, inventory: Vec<InvItem>, meals: Vec<MealDef>) -> Hous
         menu: vec![],
         today: Some(TODAY.into()),
         risk_days: Some(3),
+        planner: Default::default(),
         options: SolveOptions {
             record_steps: true,
             ..Default::default()
@@ -936,6 +937,120 @@ fn planner_never_exceeds_the_budget_it_projects() {
     }
 }
 
+#[test]
+fn planner_strategy_is_used_and_reported_in_plan_stats() {
+    // Each documented strategy must reach the Rust search and be echoed back
+    // through `plan_stats`; a label mismatch would mean the UI claims a
+    // strategy the engine never applied.
+    for (input_strategy, expected) in [
+        ("seimbang", "seimbang"),
+        ("hemat", "hemat"),
+        ("stok", "stok"),
+        ("variasi", "variasi"),
+    ] {
+        let mut inp = sample();
+        inp.planner = PlannerPolicy {
+            strategy: input_strategy.into(),
+            variety: 1.0,
+        };
+        let env = run(&inp);
+        assert!(env.status.is_success(), "{input_strategy}: {:?}", env.status);
+        let sol = env.solution.expect("solution");
+        let stats = sol.plan_stats;
+        assert_eq!(stats.strategy, expected);
+        assert!(sol.plan_generated, "{input_strategy} must generate a menu");
+        assert_eq!(
+            stats.slots_total,
+            inp.profile.period_days * inp.profile.meals_per_day,
+            "slot total must equal the configured period"
+        );
+        assert!(
+            stats.slots_filled <= stats.slots_total,
+            "cannot fill more slots than exist"
+        );
+        assert!(stats.distinct_meals >= 1);
+    }
+}
+
+#[test]
+fn plan_stats_for_manual_menu_are_labelled_manual() {
+    let mut inp = sample();
+    inp.menu = vec![
+        MenuEntry { day: 1, meal_id: "nasi".into(), servings: 4.0 },
+        MenuEntry { day: 2, meal_id: "sup".into(), servings: 4.0 },
+    ];
+    let env = run(&inp);
+    let sol = env.solution.expect("solution");
+    let stats = sol.plan_stats;
+    assert_eq!(stats.strategy, "manual");
+    assert_eq!(stats.slots_filled, 2);
+    assert_eq!(stats.distinct_meals, 2);
+    assert_eq!(stats.max_repeats, 1);
+    assert!(!stats.budget_limited, "manual menus are not planner-limited");
+}
+
+#[test]
+fn sensitivity_recomputes_each_point_at_its_own_budget() {
+    let inp = sample();
+    let baseline = inp.profile.budget_idr;
+    let env = sensitivity(&SensitivityInput {
+        input: inp,
+        factors: vec![1.5, 0.5, 1.0],
+    });
+
+    assert_eq!(env.status, SolveStatus::Optimal, "{}", env.explanation);
+    let report = env.solution.expect("sensitivity report");
+    assert_eq!(report.baseline_budget_idr, baseline);
+    assert_eq!(report.points.len(), 3);
+
+    // Points are sorted by budget so the table reads left to right.
+    let budgets: Vec<f64> = report.points.iter().map(|p| p.budget_idr).collect();
+    let mut sorted = budgets.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(budgets, sorted);
+
+    for point in &report.points {
+        assert!(
+            (point.budget_idr - baseline * point.budget_factor).abs() < 1e-6,
+            "factor {} did not scale the budget",
+            point.budget_factor
+        );
+        if point.feasible {
+            let cost = point.planned_cost_idr.expect("cost for feasible point");
+            assert!(cost <= point.budget_idr + 1e-6, "point exceeded its budget");
+        } else {
+            assert!(
+                point.planned_cost_idr.is_none(),
+                "infeasible points must not invent a cost"
+            );
+        }
+    }
+
+    let at_baseline = report
+        .points
+        .iter()
+        .find(|p| (p.budget_factor - 1.0).abs() < 1e-9)
+        .expect("baseline point");
+    assert_eq!(report.baseline_coverage_pct, at_baseline.coverage_pct);
+}
+
+#[test]
+fn sensitivity_rejects_bad_factors_without_solving() {
+    let env = sensitivity(&SensitivityInput {
+        input: sample(),
+        factors: vec![1.0, -0.5, f64::NAN],
+    });
+    assert_eq!(env.status, SolveStatus::Invalid);
+    assert!(env.solution.is_none());
+    let fields: Vec<&str> = env
+        .violations
+        .iter()
+        .filter(|v| v.code == "BAD_BUDGET_FACTOR")
+        .map(|v| v.field.as_str())
+        .collect();
+    assert_eq!(fields, vec!["factors[1]", "factors[2]"]);
+}
+
 // ---------------------------------------------------------------------------
 // Determinism, scale and analysis
 // ---------------------------------------------------------------------------
@@ -1086,6 +1201,49 @@ fn analysis_rejects_invalid_data() {
     let env = analyze(&inp);
     assert_eq!(env.status, SolveStatus::Invalid);
     assert!(env.solution.is_none());
+}
+
+#[test]
+fn analysis_reorder_uses_only_recorded_prices() {
+    let mut priced = item("minyak", "Minyak", 1.0, "liter", 18_000.0);
+    priced.min_stock = Some(3.0);
+    let mut unpriced = item("garam", "Garam", 0.5, "kg", 0.0);
+    unpriced.min_stock = Some(1.5);
+    let mut above = item("beras", "Beras", 5.0, "kg", 14_000.0);
+    above.min_stock = Some(2.0);
+
+    let mut inp = input(
+        Profile {
+            household_size: 2,
+            period_days: 7,
+            meals_per_day: 3,
+            budget_idr: 100_000.0,
+            preferences: vec![],
+            exclusions: vec![],
+            coverage_priority: 0.25,
+        },
+        vec![priced, unpriced, above],
+        vec![],
+    );
+    inp.risk_days = Some(3);
+
+    let env = analyze(&inp);
+    let a = env.solution.expect("analysis");
+
+    assert_eq!(a.reorder.len(), 2, "only below-minimum rows are suggested");
+    let minyak = a.reorder.iter().find(|r| r.ingredient_id == "minyak").unwrap();
+    assert!((minyak.qty - 2.0).abs() < 1e-9);
+    assert!((minyak.estimated_cost_idr - 36_000.0).abs() < 1e-6);
+
+    let garam = a.reorder.iter().find(|r| r.ingredient_id == "garam").unwrap();
+    assert!((garam.qty - 1.0).abs() < 1e-9);
+    assert_eq!(
+        garam.estimated_cost_idr, 0.0,
+        "an unrecorded price must never become a market guess"
+    );
+
+    let total: f64 = a.reorder.iter().map(|r| r.estimated_cost_idr).sum();
+    assert!((total - 36_000.0).abs() < 1e-6);
 }
 
 #[test]

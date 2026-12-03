@@ -36,6 +36,28 @@ const PLANNER_NOTE_CODES = new Set([
 
 const MEAL_SLOTS_HINT = '— tidak dipilih —';
 
+const STRATEGY_LABEL = {
+  seimbang: 'Seimbang',
+  hemat: 'Hemat ketat',
+  stok: 'Selamatkan stok',
+  variasi: 'Variasi menu',
+  manual: 'Menu manual',
+};
+
+/** Engine-reported quality of the menu that was actually used. */
+function planStatsRow(stats) {
+  if (!stats) return null;
+  const total = Number(stats.slots_total) || 0;
+  const filled = Number(stats.slots_filled) || 0;
+  return h('div.row', {},
+    badge(STRATEGY_LABEL[stats.strategy] || stats.strategy || '—', 'dark'),
+    badge(`${num(filled)}/${num(total)} slot terisi`, filled === total ? 'ok' : 'warn'),
+    badge(`${num(stats.distinct_meals)} masakan berbeda`, 'info'),
+    badge(`Maks. ${num(stats.max_repeats)}× pengulangan`),
+    stats.budget_limited ? badge('Terbatas anggaran', 'warn') : null,
+  );
+}
+
 /** 'auto' | 'manual'; reset by `cleanup` so a fresh visit starts predictable. */
 let mode = 'auto';
 /** The editable grid: grid[dayIndex][slotIndex] = { meal_id, servings }. */
@@ -420,7 +442,17 @@ function previewBody() {
 
   return h('div.stack.stack--tight', {},
     verdict(env),
+    planStatsRow(env.solution && env.solution.plan_stats),
     h('div.list', {}, ...items),
+    h('div.row.mt-3', {},
+      h('button.btn.btn--primary', {
+        type: 'button',
+        id: 'planner-apply',
+        on: { click: applyPreview },
+      }, icon('check', { size: 15 }), ' Terapkan ke menu saya'),
+      h('span.muted.tiny', {},
+        'Menu ini akan menjadi menu manual yang bisa Anda ubah per hari.'),
+    ),
   );
 }
 
@@ -436,6 +468,39 @@ async function previewPlan() {
     }
     repaint(previewHost, previewBody());
     repaint(verdictHost, verdictBody());
+  });
+}
+
+async function applyPreview() {
+  await withBusy('planner-apply', async () => {
+    const menu = (previewEnvelope && previewEnvelope.solution && previewEnvelope.solution.menu) || [];
+    if (!menu.length) {
+      notify.warn('Tidak ada pratinjau', 'Buat pratinjau terlebih dahulu sebelum menerapkannya.');
+      return;
+    }
+
+    const ok = await confirmDialog({
+      title: 'Terapkan pratinjau ke menu saya?',
+      message: `Rencana ${menu.length} slot dari mesin akan disimpan sebagai menu manual. `
+        + 'Menu manual bisa Anda ubah per hari, dan optimasi berikutnya memakai menu ini.',
+      confirmLabel: 'Terapkan',
+    });
+    if (!ok) return;
+
+    try {
+      await setMenu(menu.map((line) => ({
+        day: Number(line.day),
+        meal_id: String(line.meal_id),
+        servings: Number(line.servings) || 1,
+      })));
+      mode = 'manual';
+      previewEnvelope = null;
+      lastEnvelope = null;
+      notify.ok('Pratinjau diterapkan', 'Rencana kini tersimpan sebagai menu manual.');
+      refresh();
+    } catch (err) {
+      notify.err('Gagal menerapkan pratinjau', err.message);
+    }
   });
 }
 
@@ -626,10 +691,14 @@ function modeCard(profile, meals) {
   const body = [seg];
 
   if (mode === 'auto') {
+    const strategy = STRATEGY_LABEL[profile.planner_strategy] || 'Seimbang';
+    const variety = Number(profile.planner_variety ?? 1);
     body.push(h('p.muted', {},
-      'Perencana Rust (greedy + pencarian lokal) mengisi setiap slot makan pada periode Anda dengan '
-      + 'masakan yang muat di anggaran dan tidak memakai bahan pantang. Hasilnya layak (feasible), '
-      + 'bukan optimum global.'));
+      `Perencana Rust memakai strategi ${strategy.toLowerCase()} dengan pengali variasi ${num(variety)}. `
+      + 'Ia mengisi setiap slot makan dengan masakan yang muat di anggaran dan tidak memakai bahan pantang. '
+      + 'Hasilnya layak (feasible), bukan optimum global.'));
+    body.push(h('p.muted.tiny', {},
+      'Ubah strategi dan variasi di halaman Profil. Pratinjau di bawah bisa langsung diterapkan menjadi menu manual.'));
     const previewBtn = h('button.btn', {
       type: 'button',
       id: 'planner-preview',

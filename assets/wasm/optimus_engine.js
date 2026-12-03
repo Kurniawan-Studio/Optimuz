@@ -55,6 +55,16 @@ export function household_optimize(input) {
 }
 
 /**
+ * Budget sensitivity sweep: full re-solves at several budget levels.
+ * @param {any} input
+ * @returns {any}
+ */
+export function household_sensitivity(input) {
+    const ret = wasm.household_sensitivity(input);
+    return ret;
+}
+
+/**
  * Generic linear program, exposed so the report can show the raw LP the
  * purchase optimizer solved.
  * @param {any} input

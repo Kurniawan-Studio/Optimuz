@@ -12,7 +12,7 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import {
   pageHead, card, field, textInput, numberInput, checkbox,
-  emptyState, alert, badge,
+  select, choiceCards, emptyState, alert, badge,
 } from '../ui/components.js';
 import { notify, confirmDialog, promptDialog } from '../ui/overlay.js';
 import {
@@ -31,6 +31,68 @@ export const iconName = 'profile';
 
 /** The two dataset switches rendered on this page, kept for flag syncing. */
 let datasetChecks = null;
+
+/**
+ * Strategy presets. Each one maps to real engine inputs only:
+ * `planner.strategy` chooses the marginal-score weights, `variety` scales the
+ * repetition penalty, `coverage_priority` is the LP penalty beta and
+ * `risk_days` is the marking window. None of them changes what is feasible.
+ */
+const STRATEGY_PRESETS = [
+  {
+    value: 'seimbang',
+    title: 'Seimbang',
+    text: 'Biaya belanja, pemanfaatan stok, dan variasi ditimbang sama. Titik awal yang aman.',
+    beta: 0.25,
+    risk: 3,
+    variety: 1,
+  },
+  {
+    value: 'hemat',
+    title: 'Hemat ketat',
+    text: 'Biaya belanja diberi bobot lebih besar. Menu boleh mengulang masakan murah.',
+    beta: 0.15,
+    risk: 3,
+    variety: 0.7,
+  },
+  {
+    value: 'stok',
+    title: 'Selamatkan stok',
+    text: 'Stok yang mendekati kedaluwarsa dipakai lebih dulu. Jendela risiko diperlebar ke 7 hari.',
+    beta: 0.3,
+    risk: 7,
+    variety: 1,
+  },
+  {
+    value: 'variasi',
+    title: 'Variasi menu',
+    text: 'Penalti pengulangan dinaikkan agar menu lebih beragam, walau kadang lebih mahal.',
+    beta: 0.25,
+    risk: 3,
+    variety: 1.6,
+  },
+];
+
+/** Preset chips keep a short list of common values one click away. */
+function presetPicker({ label, items, getValue, onPick }) {
+  const buttons = items.map((item) => h('button.btn.btn--sm.preset', {
+    type: 'button',
+    'aria-pressed': 'false',
+    on: { click: () => onPick(item.value) },
+  }, item.label));
+
+  const node = h('div.presetrow', { role: 'group', 'aria-label': label }, ...buttons);
+
+  function sync() {
+    const current = String(getValue());
+    buttons.forEach((btn, i) => {
+      btn.setAttribute('aria-pressed', String(String(items[i].value) === current));
+    });
+  }
+
+  sync();
+  return { node, sync };
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -89,7 +151,19 @@ function profileForm(profile) {
       value: profile.coverage_priority ?? 0.25, min: 0, step: 0.05, name: 'coverage_priority',
     }),
     risk_days: numberInput({ value: profile.risk_days ?? 3, min: 0, max: 30, step: 1, name: 'risk_days' }),
+    planner_variety: select({
+      value: profile.planner_variety ?? 1,
+      name: 'planner_variety',
+      options: [
+        [0.6, 'Rendah — boleh mengulang'],
+        [1, 'Normal'],
+        [1.6, 'Tinggi — hindari pengulangan'],
+        [2.4, 'Sangat tinggi'],
+      ],
+    }),
   };
+
+  let selectedStrategy = profile.planner_strategy || 'seimbang';
 
   const prefs = new Set(Array.isArray(profile.preferences) ? profile.preferences : []);
   const excl = new Set(Array.isArray(profile.exclusions) ? profile.exclusions : []);
@@ -137,7 +211,114 @@ function profileForm(profile) {
       hint: 'Bahan yang kedaluwarsa dalam N hari ditandai berisiko.',
       input: inputs.risk_days,
     }),
+    planner_variety: field({
+      label: 'Variasi menu',
+      hint: 'Pengali penalti pengulangan pada perencana. Rendah boleh mengulang masakan murah; '
+        + 'tinggi mendorong menu lebih beragam.',
+      input: inputs.planner_variety,
+    }),
   };
+
+  // Shortcut chips sit under their real inputs: they set the value, never
+  // replace the validation path or add extra number fields.
+  const periodPresets = presetPicker({
+    label: 'Periode cepat',
+    items: [
+      { value: 7, label: '7 hari' },
+      { value: 14, label: '14 hari' },
+      { value: 30, label: '30 hari' },
+    ],
+    getValue: () => inputs.period_days.value,
+    onPick: (value) => {
+      inputs.period_days.value = String(value);
+      periodPresets.sync();
+      syncDerived();
+    },
+  });
+  const mealPresets = presetPicker({
+    label: 'Porsi cepat',
+    items: [
+      { value: 2, label: '2× sehari' },
+      { value: 3, label: '3× sehari' },
+      { value: 4, label: '4× sehari' },
+    ],
+    getValue: () => inputs.meals_per_day.value,
+    onPick: (value) => {
+      inputs.meals_per_day.value = String(value);
+      mealPresets.sync();
+      syncDerived();
+    },
+  });
+  fields.period_days.appendChild(periodPresets.node);
+  fields.meals_per_day.appendChild(mealPresets.node);
+
+  const derived = h('p.derived', { 'aria-live': 'polite' }, '');
+  function syncDerived() {
+    const people = Number(inputs.household_size.value);
+    const days = Number(inputs.period_days.value);
+    const meals = Number(inputs.meals_per_day.value);
+    const budget = Number(inputs.budget_idr.value);
+    if (!(people >= 1 && days >= 1 && meals >= 1 && budget >= 0)) {
+      derived.textContent = 'Isi angka yang valid untuk melihat turunan anggaran.';
+      return;
+    }
+    const perPersonDay = budget / days / people;
+    const perMeal = perPersonDay / meals;
+    derived.textContent = `Turunan: ${rupiah(perPersonDay)} per orang per hari · `
+      + `${rupiah(perMeal)} per porsi. Bukan target harga pasar.`;
+  }
+  fields.budget_idr.appendChild(derived);
+
+  for (const input of [
+    inputs.household_size, inputs.period_days, inputs.meals_per_day, inputs.budget_idr,
+  ]) {
+    input.addEventListener('input', syncDerived);
+    input.addEventListener('change', syncDerived);
+  }
+  syncDerived();
+
+  const strategyCards = choiceCards({
+    name: 'planner_strategy',
+    value: selectedStrategy,
+    label: 'Strategi perencana',
+    options: STRATEGY_PRESETS.map((s) => ({
+      value: s.value,
+      title: s.title,
+      text: s.text,
+      badgeText: s.value === 'seimbang' ? 'bawaan' : '',
+      badgeTone: 'info',
+    })),
+    onChange: (value) => {
+      selectedStrategy = value;
+      const preset = STRATEGY_PRESETS.find((s) => s.value === value);
+      if (!preset) return;
+      inputs.coverage_priority.value = String(preset.beta);
+      inputs.risk_days.value = String(preset.risk);
+      inputs.planner_variety.value = String(preset.variety);
+      syncDerived();
+    },
+  });
+
+  const strategyBlock = h('div.form-block', {},
+    h('p.form-block__title', {}, 'Cara mesin memilih menu'),
+    h('p.form-block__hint', {},
+      'Strategi mengubah bobot pencarian menu, bukan aturan keras. Pantangan dan anggaran '
+      + 'tetap tidak bisa dilanggar.'),
+    strategyCards,
+  );
+
+  const advancedBlock = h('details.advanced-inline', {},
+    h('summary', {}, 'Kendali lanjutan'),
+    h('div.grid.grid--3', {},
+      fields.coverage_priority,
+      fields.risk_days,
+      fields.planner_variety,
+    ),
+    h('p.muted.tiny.mt-3', {},
+      'Prioritas cakupan (beta) menaikkan penalti bahan yang menjadi sandaran banyak masakan. '
+      + 'Jendela risiko hanya menentukan bahan mana yang ditandai berisiko; urutan pemakaian stok '
+      + 'tetap FEFO (paling cepat kedaluwarsa lebih dulu).'),
+  );
 
   const checkboxGroup = (label, hint, selected, ariaLabel) => field({
     label,
@@ -233,6 +414,8 @@ function profileForm(profile) {
         budget_idr: budget,
         coverage_priority: beta,
         risk_days: risk,
+        planner_strategy: selectedStrategy,
+        planner_variety: Number(inputs.planner_variety.value),
         preferences: choices.filter((i) => prefs.has(i.id)).map((i) => i.id),
         exclusions: choices.filter((i) => excl.has(i.id)).map((i) => i.id),
       });
@@ -257,7 +440,14 @@ function profileForm(profile) {
       // the page (in Indonesian, styled, announced) instead of as a browser
       // tooltip that assistive technology never reads.
       h('form', { novalidate: true, on: { submit: (e) => { e.preventDefault(); save(); } } },
-        h('div.grid.grid--2', {}, ...Object.values(fields)),
+        h('div.grid.grid--2', {},
+          fields.name,
+          fields.household_size,
+          fields.period_days,
+          fields.meals_per_day,
+          fields.budget_idr),
+        strategyBlock,
+        advancedBlock,
         prefBox,
         exclBox,
         h('div.row.row--between.mt-4', {},

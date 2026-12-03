@@ -136,6 +136,35 @@ export async function runAnalyze(opts = {}) {
 }
 
 /**
+ * Runs a budget sensitivity sweep. Each point is a full optimizer run inside
+ * Rust, so the browser never interpolates a result.
+ * @param {number[]} [factors] budget multipliers relative to the active budget
+ * @param {{menu?: 'authored'|'auto'|object[], today?: string}} [opts]
+ * @returns {Promise<object>} envelope with `solution` of type `SensitivityReport`
+ */
+export async function runSensitivity(factors = [0.5, 0.75, 1, 1.25, 1.5], opts = {}) {
+  if (engineState() !== 'ready') {
+    return errorEnvelope(
+      'household_sensitivity',
+      new Error('Mesin optimasi belum siap. Muat ulang halaman dan coba lagi.'),
+    );
+  }
+
+  let input;
+  try {
+    input = buildInput({ menu: 'auto', recordSteps: false, today: todayISO(), ...opts });
+  } catch (err) {
+    return errorEnvelope('household_sensitivity', err);
+  }
+
+  return callSolver(
+    'household_sensitivity',
+    { input, factors },
+    'household_sensitivity',
+  );
+}
+
+/**
  * Convenience: run the optimizer and return the solution, or null on failure.
  * @returns {Promise<{envelope: object, solution: object|null}>}
  */
@@ -209,7 +238,9 @@ export function summarize(envelope) {
       remaining: [],
       requirements: [],
       menu: [],
+      allocations: [],
       notes: [],
+      planStats: null,
     };
   }
   return {
@@ -223,10 +254,12 @@ export function summarize(envelope) {
     remaining: sol.remaining || [],
     requirements: sol.requirements || [],
     menu: sol.menu || [],
+    allocations: sol.allocations || [],
     notes: sol.notes || [],
     lpLowerBound: sol.lp_lower_bound ?? null,
     integralityGap: sol.integrality_gap ?? 0,
     planGenerated: !!sol.plan_generated,
+    planStats: sol.plan_stats || null,
     context: sol.context || null,
   };
 }
