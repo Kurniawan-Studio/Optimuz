@@ -212,16 +212,33 @@ function placeSpotlight(target) {
   const narrow = vw <= 560 || tw > vw - margin * 2 - 40;
 
   if (narrow) {
-    // On a phone there is no room beside the target. Dock the card at the
-    // bottom and give the ring only the space above it, so the highlighted
-    // feature is never covered and the page does not need to scroll.
-    placement = 'bottom';
-    top = vh - th - margin;
-    left = spot.left;
-    const safeBottom = top - gap;
-    if (spot.top + spot.height > safeBottom) {
-      spot.top = Math.min(spot.top, Math.max(8, safeBottom - minRing));
-      spot.height = clamp(safeBottom - spot.top, minRing, vh - 16);
+    // On a phone there is no room beside the target. Try the card at the
+    // bottom first, then at the top when the target starts too low. The ring
+    // is kept in the remaining area instead of forcing the page to scroll.
+    const bottomTop = clamp(vh - th - margin, margin, Math.max(margin, vh - th - margin));
+    const bottomSafe = bottomTop - gap;
+    const bottomRingTop = Math.min(spot.top, Math.max(8, bottomSafe - minRing));
+    const bottomRingBottom = Math.min(spot.top + spot.height, bottomSafe);
+    const bottomCoverage = Math.max(0, bottomRingBottom - Math.max(spot.top, bottomRingTop));
+
+    const topTop = margin;
+    const topSafe = topTop + th + gap;
+    const topRingTop = Math.max(spot.top, topSafe);
+    const topRingBottom = Math.min(spot.top + spot.height, vh - margin);
+    const topCoverage = Math.max(0, topRingBottom - topRingTop);
+
+    if (bottomCoverage < minRing && topCoverage >= minRing) {
+      placement = 'top';
+      top = topTop;
+      left = spot.left;
+      spot.top = topRingTop;
+      spot.height = clamp(topRingBottom - topRingTop, minRing, vh - 16);
+    } else {
+      placement = 'bottom';
+      top = bottomTop;
+      left = spot.left;
+      spot.top = bottomRingTop;
+      spot.height = clamp(bottomRingBottom - bottomRingTop, minRing, vh - 16);
     }
   } else if (top + th > vh - margin) {
     top = spot.top - th - gap;

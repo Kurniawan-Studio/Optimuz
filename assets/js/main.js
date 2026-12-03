@@ -141,11 +141,10 @@ function markActiveNav(path) {
     else a.removeAttribute('aria-current');
   });
 
-  // Keep the active item visible in the horizontally scrolling strip.
+  // Never scroll the page while updating the active navigation item. The
+  // guide navigates between screens; scrollIntoView here made the page jump
+  // away from the user's position.
   const activeLink = document.querySelector('.nav__link[aria-current="page"]');
-  if (activeLink && typeof activeLink.scrollIntoView === 'function') {
-    activeLink.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }
 
   // If the active route lives in the "Lainnya" menu, open it so the current
   // page is still visible in the navigation.
