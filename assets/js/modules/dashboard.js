@@ -20,6 +20,7 @@ import { runOptimize, summarize, lastRun, isSuccess } from '../core/engine.js';
 import { rupiah, rupiahShort, pct, num } from '../core/format.js';
 import { navigate } from '../core/router.js';
 import { bus } from '../core/events.js';
+import { openOnboarding } from '../onboarding.js';
 
 export const route = 'dashboard';
 export const title = 'Dashboard';
@@ -242,6 +243,10 @@ function heroSection(profile, envelope) {
         }, icon('play', { size: 15 }), hasRun ? ' Optimasi ulang' : ' Optimasi sekarang'),
         h('a.btn.btn--lg', { href: '#/profile' }, icon('profile', { size: 15 }), ' Atur profil'),
         h('a.btn.btn--lg', { href: '#/inventory' }, icon('plus', { size: 15 }), ' Tambah stok'),
+        h('button.btn.btn--lg', {
+          type: 'button', id: 'dash-tour',
+          on: { click: () => openOnboarding({ restart: true }) },
+        }, icon('book', { size: 15 }), ' Panduan'),
       ),
       h('div.hero__meta', {},
         h('span.hero__meta-item', {}, h('b', {}, profile.name)),
