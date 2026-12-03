@@ -20,6 +20,7 @@ import { runOptimize, summarize, lastRun, isSuccess } from '../core/engine.js';
 import { rupiah, rupiahShort, pct, num } from '../core/format.js';
 import { navigate } from '../core/router.js';
 import { bus } from '../core/events.js';
+import { openOnboarding } from '../onboarding.js';
 
 export const route = 'dashboard';
 export const title = 'Dashboard';
@@ -223,8 +224,8 @@ function heroSection(profile, envelope) {
       h('p.eyebrow', {}, 'Dashboard · OPTIMUS'),
       h('h1.hero__title#dash-title', {}, 'Hitung belanja rumah tangga.'),
       h('p.hero__sub', {},
-        'Tiga langkah singkat. Semua angka dihitung mesin Rust/WebAssembly '
-        + 'di peramban ini, bukan ditebak.'),
+        'Isi data rumah, catat bahan, lalu tekan Hitung. '
+        + 'Sisanya dihitung otomatis.'),
       h('div.hero__meta', {},
         h('span.hero__meta-item', {}, h('b', {}, profile.name)),
         h('span.hero__meta-item', {}, `${profile.period_days} hari`),
@@ -237,13 +238,15 @@ function heroSection(profile, envelope) {
   );
 }
 
-function simpleStep(n, { title, text, href, cta, done = false, optional = false }) {
+function simpleStep(n, { title, text, href, cta, iconName = 'layers', done = false, optional = false }) {
   return h('li.simple-step', { dataset: { done: done ? '1' : '0' } },
     h('span.simple-step__num', { 'aria-hidden': 'true' },
       done ? icon('check', { size: 15 }) : String(n)),
     h('div.simple-step__body', {},
       h('div.simple-step__title', {},
+        icon(iconName, { size: 14 }),
         title,
+        optional ? ' ' : null,
         optional ? h('span.simple-step__tag', {}, 'opsional') : null,
       ),
       h('p.simple-step__text', {}, text),
@@ -257,11 +260,11 @@ function simpleRunStep(ready) {
     h('span.simple-step__num', { 'aria-hidden': 'true' },
       ready ? icon('check', { size: 15 }) : '3'),
     h('div.simple-step__body', {},
-      h('div.simple-step__title', {}, 'Hitung sekarang'),
+      h('div.simple-step__title', {}, icon('play', { size: 14 }), 'Hitung sekarang'),
       h('p.simple-step__text', {},
         ready
-          ? 'Hasil terakhir sudah tersimpan. Hitung ulang kapan saja setelah data berubah.'
-          : 'Rencana belanja, menu, dan perkiraan sampah dalam satu tombol.'),
+          ? 'Hasil sudah tersimpan. Tekan Hitung lagi kalau ada data yang berubah.'
+          : 'Aplikasi menyusun menu dan daftar belanja untukmu.'),
     ),
     h('button.btn.btn--primary', {
       type: 'button', id: 'dash-run',
@@ -274,23 +277,31 @@ function startCard(profile, envelope) {
   const hasInventory = session.inventory.length > 0;
   return card({
     title: 'Mulai dari sini',
-    hint: 'Dua data ini cukup. Langkah ketiga menghitung sisanya.',
+    hint: 'Cukup isi dua hal ini, lalu tekan Hitung.',
+    actions: [
+      h('button.btn.btn--sm', {
+        type: 'button',
+        on: { click: () => openOnboarding({ restart: true }) },
+      }, icon('book', { size: 14 }), ' Panduan'),
+    ],
     body: [
       h('ol.simple-steps', {},
         simpleStep(1, {
-          title: 'Profil rumah tangga',
+          title: 'Data rumah',
           text: `${profile.household_size} orang · ${profile.period_days} hari · ${rupiah(profile.budget_idr)}`,
           href: '#/profile',
           cta: 'Ubah',
+          iconName: 'profile',
           done: true,
         }),
         simpleStep(2, {
-          title: 'Stok di rumah',
+          title: 'Bahan di rumah',
           text: hasInventory
             ? `${session.inventory.length} bahan tercatat.`
-            : 'Belum ada stok. Boleh dilewati dan diisi nanti.',
+            : 'Belum ada bahan. Boleh dilewati dan diisi nanti.',
           href: '#/inventory',
           cta: hasInventory ? 'Ubah' : 'Catat',
+          iconName: 'inventory',
           done: hasInventory,
           optional: true,
         }),
@@ -305,8 +316,7 @@ function resultSummary(envelope, shown) {
     return alert({
       tone: 'info',
       title: 'Belum ada hasil',
-      body: 'Tekan "Hitung" pada langkah 3. Tidak perlu mengisi menu lebih dulu — '
-        + 'perencana dan mesin akan menyusun sisanya.',
+      body: 'Tekan "Hitung" di langkah 3. Kamu tidak perlu mengisi menu dulu.',
     });
   }
 
@@ -314,7 +324,7 @@ function resultSummary(envelope, shown) {
   const coverage = shown.coverage;
   return card({
     title: 'Hasil terakhir',
-    hint: 'Angka dari mesin, bukan perkiraan tampilan.',
+    hint: 'Angka dari hitungan, bukan tebakan.',
     body: [
       verdict(envelope),
       budget

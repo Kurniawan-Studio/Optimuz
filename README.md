@@ -18,13 +18,17 @@ server mana pun, karena tidak ada server.
 
 Tiga langkah di halaman **Mulai**:
 
-1. **Isi profil** — jumlah orang, periode, dan anggaran.
-2. **Catat stok** — opsional; boleh dilewati.
+1. **Isi data rumah** — jumlah orang, periode, dan uang belanja.
+2. **Catat bahan** — opsional; boleh dilewati.
 3. **Hitung** — satu tombol untuk rencana belanja, menu, dan perkiraan sampah.
 
 Setelah itu cukup baca **Hasil terakhir**, lalu catat belanja/sampah nyata.
 Semua fitur lain (perencana, skenario, riwayat, laporan, pengaturan) tetap ada
 di menu **Lainnya** — tidak ada yang dihilangkan.
+
+Panduan singkat tujuh langkah bisa diputar ulang dari tombol **Panduan** di
+halaman Mulai atau ikon bantuan di header. Panduan menyorot kontrol yang
+dimaksud dan berpindah sendiri; bisa dijeda, dilewati, atau diulang kapan saja.
 
 ---
 

@@ -31,6 +31,7 @@ const PATHS = {
   upload: '<path d="M12 15.5v-11"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16.5v2.5a1.5 1.5 0 0 0 1.5 1.5h13a1.5 1.5 0 0 0 1.5-1.5v-2.5"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
   play: '<path d="M7.5 4.8v14.4L19 12z"/>',
+  pause: '<rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/>',
   arrowRight: '<path d="M4.5 12h15"/><path d="M13.5 6l6 6-6 6"/>',
   arrowLeft: '<path d="M19.5 12h-15"/><path d="M10.5 18l-6-6 6-6"/>',
   arrowUp: '<path d="M12 19.5v-15"/><path d="M6 10.5l6-6 6 6"/>',

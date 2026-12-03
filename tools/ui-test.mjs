@@ -167,6 +167,10 @@ function makeContext(page, consoleErrors, pageErrors) {
       await page.goto(`http://127.0.0.1:${PORT}/#/${route}`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('#view .view, #view > *', { timeout: 15_000 });
       await api.dismissFirstRun();
+      // The guided tour now moves through the real screens, so reset to the
+      // route this test asked for before asserting anything about it.
+      await page.evaluate((r) => { location.hash = `#/${r}`; }, route);
+      await page.waitForFunction((r) => location.hash === `#/${r}`, {}, route);
       // Let the module's async work (engine call, IndexedDB read) finish.
       await api.settle();
       return page;

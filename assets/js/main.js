@@ -81,8 +81,8 @@ function setBoot({ message, error = false, done = false, detail = '' }) {
 const PRIMARY_ROUTES = new Set(['dashboard', 'profile', 'inventory', 'budget']);
 const SHORT_LABEL = {
   dashboard: 'Mulai',
-  profile: 'Profil',
-  inventory: 'Stok',
+  profile: 'Rumah',
+  inventory: 'Bahan',
   budget: 'Hitung',
 };
 

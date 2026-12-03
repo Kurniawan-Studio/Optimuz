@@ -1,19 +1,22 @@
 /**
- * Seven-step guided tour — deliberately short.
+ * Guided tour — seven steps that actually move the user through the app.
  *
- * The tour answers one question per step: what is this screen for? It can be
- * replayed from the header help button or Settings, and completion is stored
- * so it never auto-opens twice.
+ * Instead of a static card the user has to read, every step navigates to the
+ * real screen, scrolls the relevant control into view and surrounds it with an
+ * animated spotlight. The small tooltip only says what to do there.
  *
- * The card is intentionally plain: one icon, one heading, one short paragraph
- * and one optional shortcut. Motion is limited to a short entrance and a
- * direction-aware slide; `prefers-reduced-motion` disables all of it.
+ * The user can still press Lanjut/Sebelumnya or the arrow keys, but the tour
+ * itself is what brings them to each feature.
+ *
+ * Exports are stable: STEPS, STEP_COUNT, hasSeenOnboarding, openOnboarding,
+ * closeOnboarding. The `.tut` dialog and Lanjut/Selesai buttons remain so the
+ * existing UI tests keep working.
  */
 
 import { h, clear } from './ui/dom.js';
 import { icon } from './ui/icons.js';
 import { getFlag, setFlag, SETTINGS } from './core/session.js';
-import { navigate } from './core/router.js';
+import { navigate, currentRoute } from './core/router.js';
 
 const STORAGE_KEY = SETTINGS.TUTORIAL_DONE;
 
@@ -21,70 +24,85 @@ const STORAGE_KEY = SETTINGS.TUTORIAL_DONE;
 export const STEPS = [
   {
     key: 'profil',
-    title: 'Isi profil rumah tangga',
-    text: 'Jumlah orang, lama periode, porsi makan, dan anggaran. Semua bisa diubah kapan saja.',
+    title: 'Data rumah',
+    text: 'Isi jumlah orang, lama hari, dan uang belanja. Ini dasar semua hitungan.',
     icon: 'profile',
     route: 'profile',
+    target: 'input[name="household_size"], #view form, #view .card',
     routeLabel: 'Buka Profil',
   },
   {
     key: 'inventori',
-    title: 'Catat stok di rumah',
-    text: 'Bahan, jumlah, harga, dan tanggal kedaluwarsa. Tanggal boleh dikosongkan jika tidak tahu.',
+    title: 'Bahan di rumah',
+    text: 'Catat bahan yang sudah ada. Tanggal kedaluwarsa boleh dikosongkan.',
     icon: 'inventory',
     route: 'inventory',
+    target: '#inv-add, #view .card',
     routeLabel: 'Buka Inventori',
   },
   {
-    key: 'anggaran',
-    title: 'Tentukan harga bahan',
-    text: 'Harga berasal dari input Anda, bukan harga pasar. Anggaran menjadi batas belanja.',
+    key: 'harga',
+    title: 'Harga bahan',
+    text: 'Harga yang kamu isi dipakai untuk menghitung uang belanja.',
     icon: 'budget',
-    route: 'budget',
-    routeLabel: 'Buka Hitung',
+    route: 'inventory',
+    target: '#view .kpi, #view .card',
+    routeLabel: 'Lihat harga',
   },
   {
     key: 'rencana',
     title: 'Susun menu',
-    text: 'Atur menu sendiri atau biarkan aplikasi menyusunnya. Bahan dihitung dari menu ini.',
+    text: 'Pilih menu sendiri, atau biarkan aplikasi memilih.',
     icon: 'planner',
     route: 'planner',
+    target: '#planner-auto, #planner-run, #view .card',
     routeLabel: 'Buka Perencana',
   },
   {
     key: 'optimasi',
     title: 'Tekan Hitung',
-    text: 'Mesin Rust menghitung rencana, memakai stok lebih dulu, lalu menyusun belanja.',
+    text: 'Aplikasi menghitung rencana dan daftar belanja dengan cepat.',
     icon: 'play',
     route: 'budget',
+    target: '#budget-run, #view .card',
     routeLabel: 'Hitung sekarang',
   },
   {
     key: 'hasil',
-    title: 'Baca hasilnya',
-    text: 'Daftar belanja, sisa anggaran, cakupan kebutuhan, dan perkiraan sampah.',
+    title: 'Lihat hasil',
+    text: 'Lihat daftar belanja, sisa uang, dan perkiraan makanan terbuang.',
     icon: 'check',
     route: 'budget',
+    target: '#view .verdict, #view .alert, #view .card',
     routeLabel: 'Lihat hasil',
   },
   {
     key: 'penyesuaian',
     title: 'Catat yang nyata',
-    text: 'Setelah belanja terjadi, catat pengeluaran dan sampah aktual. Lalu hitung ulang.',
+    text: 'Setelah belanja, catat uang dan sampah yang benar-benar terjadi.',
     icon: 'edit',
     route: 'waste',
+    target: '#waste-new, #waste-save, #view .card',
     routeLabel: 'Catat aktual',
   },
 ];
 
+export const STEP_COUNT = STEPS.length;
+
 // ---------------------------------------------------------------------------
-// Tour state
+// State
 // ---------------------------------------------------------------------------
+
+const STEP_MS = 4800;
 
 let index = 0;
 let direction = 'in';
-let overlayNodes = null;
+let overlay = null;
 let opener = null;
+let token = 0;
+let timer = null;
+let paused = false;
+let modalObserver = null;
 
 async function markSeen(value) {
   try {
@@ -102,21 +120,280 @@ export async function hasSeenOnboarding() {
   }
 }
 
-function teardown() {
-  if (!overlayNodes) return;
-  overlayNodes.scrim.remove();
-  overlayNodes.panel.remove();
-  document.removeEventListener('keydown', onKey, true);
-  overlayNodes = null;
-  if (opener && typeof opener.focus === 'function') opener.focus();
-  opener = null;
+function reduceMotion() {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function firstMatch(selector) {
+  if (!selector) return null;
+  for (const part of selector.split(',')) {
+    const s = part.trim();
+    if (!s) continue;
+    const el = document.querySelector(s);
+    if (el) return el;
+  }
+  return null;
+}
+
+async function waitForTarget(selector, ms = 1800) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    const el = firstMatch(selector);
+    if (el) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return el;
+    }
+    await sleep(60);
+  }
+  return firstMatch('#view') || document.body;
+}
+
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
+}
+
+// ---------------------------------------------------------------------------
+// Positioning
+// ---------------------------------------------------------------------------
+
+function placeSpotlight(target) {
+  if (!overlay) return;
+  const pad = 8;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const r = target.getBoundingClientRect();
+
+  const spot = {
+    top: clamp(r.top - pad, 8, vh - 40),
+    left: clamp(r.left - pad, 8, vw - 40),
+    width: clamp(r.width + pad * 2, 40, vw - 16),
+    height: clamp(r.height + pad * 2, 40, vh - 16),
+  };
+  if (spot.left + spot.width > vw - 8) spot.left = vw - 8 - spot.width;
+  if (spot.top + spot.height > vh - 8) spot.top = vh - 8 - spot.height;
+
+  const ring = overlay.ring;
+  ring.style.top = `${spot.top}px`;
+  ring.style.left = `${spot.left}px`;
+  ring.style.width = `${spot.width}px`;
+  ring.style.height = `${spot.height}px`;
+  ring.style.opacity = '1';
+
+  placeTooltip(spot, vw, vh);
+}
+
+function placeTooltip(spot, vw, vh) {
+  if (!overlay) return;
+  const tip = overlay.panel;
+  const gap = 14;
+  const margin = 12;
+
+  // Measure first so the tooltip never leaves the viewport.
+  tip.style.visibility = 'hidden';
+  tip.style.display = 'flex';
+  const tr = tip.getBoundingClientRect();
+  const tw = tr.width || 360;
+  const th = tr.height || 220;
+
+  let left = spot.left;
+  let top = spot.top + spot.height + gap;
+  let placement = 'bottom';
+
+  if (top + th > vh - margin) {
+    top = spot.top - th - gap;
+    placement = 'top';
+  }
+  if (top < margin) {
+    if (spot.left + spot.width + gap + tw < vw - margin) {
+      left = spot.left + spot.width + gap;
+      top = spot.top;
+      placement = 'right';
+    } else if (spot.left - gap - tw > margin) {
+      left = spot.left - gap - tw;
+      top = spot.top;
+      placement = 'left';
+    } else {
+      top = clamp(vh - th - margin, margin, vh - th - margin);
+      placement = 'bottom';
+    }
+  }
+
+  left = clamp(left, margin, vw - tw - margin);
+  top = clamp(top, margin, vh - th - margin);
+
+  tip.dataset.placement = placement;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+  tip.style.visibility = 'visible';
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+function clearAuto() {
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+}
+
+function startAuto() {
+  clearAuto();
+  if (!overlay) return;
+
+  const bar = overlay.progressBar;
+  bar.style.animation = 'none';
+  bar.style.width = '0%';
+
+  if (paused || reduceMotion() || index >= STEPS.length - 1) {
+    if (index >= STEPS.length - 1) bar.style.width = '100%';
+    return;
+  }
+
+  // Restart the CSS animation from zero so every step has a fresh bar.
+  void bar.offsetWidth;
+  bar.style.animation = `tourProgress ${STEP_MS}ms linear forwards`;
+
+  timer = setTimeout(() => {
+    timer = null;
+    if (!overlay) return;
+    if (index < STEPS.length - 1) next();
+  }, STEP_MS);
+}
+
+function togglePause() {
+  paused = !paused;
+  renderStep();
+}
+
+function renderStep() {
+  if (!overlay) return;
+  const step = STEPS[index];
+
+  overlay.counter.textContent = `${index + 1} / ${STEPS.length}`;
+  overlay.stage.dataset.dir = direction;
+  clear(overlay.stage);
+  overlay.stage.append(
+    h('div.tour__step-icon', { 'aria-hidden': 'true' }, icon(step.icon, { size: 22 })),
+    h('div.tour__copy', {},
+      h('p.tour__eyebrow', {}, `Langkah ${index + 1} dari ${STEPS.length}`),
+      h('h2.tour__title#tour-title', {}, step.title),
+      h('p.tour__text', {}, step.text),
+    ),
+  );
+
+  clear(overlay.actions);
+  overlay.actions.append(
+    h('button.btn.btn--sm', {
+      type: 'button',
+      disabled: index === 0,
+      on: { click: prev },
+    }, icon('arrowLeft', { size: 14 }), ' Sebelumnya'),
+    h('button.btn.btn--sm.tour__autoplay', {
+      type: 'button',
+      title: paused ? 'Lanjutkan panduan otomatis' : 'Jeda panduan otomatis',
+      on: { click: togglePause },
+    }, icon(paused ? 'play' : 'pause', { size: 13 }), paused ? ' Putar' : ' Jeda'),
+    h('button.btn.btn--primary.btn--sm', {
+      type: 'button',
+      on: { click: () => (index === STEPS.length - 1 ? finish(true) : next()) },
+    }, index === STEPS.length - 1 ? 'Selesai' : 'Lanjut',
+      icon(index === STEPS.length - 1 ? 'check' : 'arrowRight', { size: 14 })),
+  );
+
+  startAuto();
+}
+
+function goToStep(nextIndex, dir) {
+  if (!overlay) return;
+  const my = ++token;
+  index = clamp(nextIndex, 0, STEPS.length - 1);
+  direction = dir;
+  renderStep();
+
+  const step = STEPS[index];
+  const current = currentRoute();
+  if (!current || current.path !== step.route) {
+    navigate(step.route);
+  }
+
+  // Let the new step text paint before moving the spotlight there.
+  requestAnimationFrame(() => {
+    if (my !== token || !overlay) return;
+    animateToStep(step, my);
+  });
+}
+
+async function animateToStep(step, my) {
+  if (!overlay) return;
+  overlay.panel.setAttribute('data-moving', '1');
+  await sleep(reduceMotion() ? 20 : 90);
+  if (my !== token || !overlay) return;
+
+  const target = await waitForTarget(step.target, 2200);
+  if (my !== token || !overlay) return;
+
+  try {
+    target.scrollIntoView({
+      block: 'center',
+      inline: 'nearest',
+      behavior: reduceMotion() ? 'auto' : 'smooth',
+    });
+  } catch {
+    // Older browsers may not support smooth scrolling; the spotlight is
+    // still placed correctly.
+  }
+
+  await sleep(reduceMotion() ? 20 : 200);
+  if (my !== token || !overlay) return;
+
+  placeSpotlight(target);
+  overlay.panel.setAttribute('data-moving', '0');
+  focusTitle();
+}
+
+function next() {
+  if (index < STEPS.length - 1) goToStep(index + 1, 'next');
+}
+
+function prev() {
+  if (index > 0) goToStep(index - 1, 'prev');
+}
+
+function focusTitle() {
+  if (!overlay) return;
+  const title = overlay.panel.querySelector('.tour__title');
+  if (title) {
+    title.setAttribute('tabindex', '-1');
+    try {
+      title.focus({ preventScroll: true });
+    } catch {
+      // Focus is a convenience, not a requirement.
+    }
+  }
 }
 
 function onKey(event) {
-  if (!overlayNodes) return;
+  if (!overlay) return;
+  // A dialog owns the keyboard while it is open. Escape and arrows must not
+  // close or advance the guide behind the dialog.
+  const modalRoot = document.getElementById('modal-root');
+  if (modalRoot && !modalRoot.hidden) return;
+
   if (event.key === 'Escape') {
     event.preventDefault();
-    finish(false);
+    // Closing the guide means the user has seen enough. It must not re-open
+    // on the next visit, but it can always be replayed from Panduan.
+    finish(true);
     return;
   }
   if (event.key === 'ArrowRight') {
@@ -131,9 +408,9 @@ function onKey(event) {
 }
 
 function trap(event) {
-  const items = Array.from(overlayNodes.panel.querySelectorAll(
+  const items = Array.from(overlay.panel.querySelectorAll(
     'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-  )).filter((n) => n.offsetParent !== null);
+  )).filter((n) => n.offsetParent !== null || n === document.activeElement);
   if (!items.length) return;
   const first = items[0];
   const last = items[items.length - 1];
@@ -146,85 +423,40 @@ function trap(event) {
   }
 }
 
-function render() {
-  if (!overlayNodes) return;
+function reposition() {
+  if (!overlay) return;
   const step = STEPS[index];
-  const { stage, counter, actions } = overlayNodes;
-
-  stage.dataset.dir = direction;
-  clear(stage);
-  stage.append(
-    h('div.tour__visual', { 'aria-hidden': 'true' },
-      h('span.tour__icon', {}, icon(step.icon, { size: 26 })),
-    ),
-    h('div.tour__copy', {},
-      h('h2.tour__title#tour-title', {}, step.title),
-      h('p.tour__text', {}, step.text),
-      h('div.tour__route', {},
-        h('a.tour__link', { href: `#/${step.route}`, on: { click: () => finish(true, true) } },
-          step.routeLabel,
-          icon('arrowRight', { size: 13 }),
-        ),
-      ),
-    ),
-  );
-
-  if (counter) counter.textContent = `${index + 1} / ${STEPS.length}`;
-
-  clear(actions);
-  actions.append(
-    h('button.btn.btn--sm', {
-      type: 'button',
-      disabled: index === 0,
-      on: { click: prev },
-    }, icon('arrowLeft', { size: 14 }), ' Sebelumnya'),
-    h('button.btn.btn--primary.btn--sm', {
-      type: 'button',
-      on: { click: () => (index === STEPS.length - 1 ? finish(true) : next()) },
-    }, index === STEPS.length - 1 ? 'Selesai' : 'Lanjut',
-      icon(index === STEPS.length - 1 ? 'check' : 'arrowRight', { size: 14 })),
-  );
+  const target = firstMatch(step?.target) || document.querySelector('#view');
+  if (target) placeSpotlight(target);
 }
 
-function next() {
-  if (index >= STEPS.length - 1) return;
-  index += 1;
-  direction = 'next';
-  render();
-  focusPanel();
-}
-
-function prev() {
-  if (index <= 0) return;
-  index -= 1;
-  direction = 'prev';
-  render();
-  focusPanel();
-}
-
-function goTo(target) {
-  const clamped = Math.max(0, Math.min(target, STEPS.length - 1));
-  if (clamped === index) return;
-  direction = clamped > index ? 'next' : 'prev';
-  index = clamped;
-  render();
-  focusPanel();
-}
-
-function focusPanel() {
-  if (!overlayNodes) return;
-  const title = overlayNodes.panel.querySelector('.tour__title');
-  if (title) {
-    title.setAttribute('tabindex', '-1');
-    title.focus({ preventScroll: true });
+function teardown() {
+  if (!overlay) return;
+  token += 1;
+  clearAuto();
+  paused = false;
+  if (modalObserver) {
+    modalObserver.disconnect();
+    modalObserver = null;
   }
+  window.removeEventListener('resize', reposition);
+  window.removeEventListener('scroll', reposition, true);
+  document.removeEventListener('keydown', onKey, true);
+  overlay.root.remove();
+  overlay = null;
+  if (opener && typeof opener.focus === 'function') {
+    try {
+      opener.focus();
+    } catch {
+      // The opener may have been removed by navigation.
+    }
+  }
+  opener = null;
 }
 
-function finish(complete, navigateAfter = false) {
-  const target = navigateAfter ? STEPS[index].route : null;
+function finish(complete) {
   teardown();
   if (complete) markSeen(true);
-  if (target) navigate(target);
 }
 
 /**
@@ -233,12 +465,14 @@ function finish(complete, navigateAfter = false) {
  * step one even when the tour has already been completed.
  */
 export function openOnboarding({ restart = false, from = 0 } = {}) {
-  if (overlayNodes) return;
+  if (overlay) return;
 
-  index = Math.max(0, Math.min(from, STEPS.length - 1));
+  index = clamp(from, 0, STEPS.length - 1);
   direction = 'in';
+  paused = false;
   opener = document.activeElement;
 
+  const ring = h('div.tour__ring', { 'aria-hidden': 'true' });
   const stage = h('div.tour__stage', {
     role: 'region',
     'aria-label': 'Isi panduan',
@@ -246,51 +480,69 @@ export function openOnboarding({ restart = false, from = 0 } = {}) {
   });
   const actions = h('div.tour__actions');
   const counter = h('span.tour__count');
+  const progressBar = h('i');
 
-  const panel = h('div.tut.tour', {
+  const panel = h('div.tut.tour.tour__tooltip', {
     role: 'dialog',
     'aria-modal': 'true',
     'aria-labelledby': 'tour-title',
   },
     h('div.tour__head', {},
       h('div.tour__brand', {},
-        h('div.tour__brand-mark', {}, icon('book', { size: 16 })),
-        h('div', {},
-          h('div.tour__brand-name', {}, 'Panduan singkat'),
-          h('div.tour__brand-sub', {}, 'OPTIMUS'),
-        ),
+        h('span.tour__brand-mark', {}, icon('book', { size: 14 })),
+        h('span.tour__brand-name', {}, 'Panduan OPTIMUS'),
       ),
       h('div.tour__head-end', {},
         counter,
-        h('button.iconbtn', {
+        h('button.iconbtn.tour__close', {
           type: 'button',
           'aria-label': 'Tutup tutorial',
           title: 'Tutup',
-          on: { click: () => finish(false) },
-        }, icon('close', { size: 16 })),
+          on: { click: () => finish(true) },
+        }, icon('close', { size: 15 })),
       ),
     ),
+    h('div.tour__progress', { 'aria-hidden': 'true' }, progressBar),
     stage,
-    h('div.tour__foot', {}, actions),
+    h('div.tour__foot', {},
+      h('button.btn.btn--sm.tour__skip', {
+        type: 'button',
+        on: { click: () => finish(true) },
+      }, 'Lewati'),
+      actions,
+    ),
   );
 
-  const scrim = h('div.tour__scrim', { on: { click: () => finish(false) } });
-
-  document.body.appendChild(scrim);
-  document.body.appendChild(panel);
+  const root = h('div.tour-root', {}, ring, panel);
+  document.body.appendChild(root);
   document.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', reposition);
+  window.addEventListener('scroll', reposition, true);
 
-  overlayNodes = { scrim, panel, stage, actions, counter };
-  render();
-  focusPanel();
+  overlay = { root, ring, panel, stage, actions, counter, progressBar };
+
+  // Opening a dialog means the user is busy with a real task. Pause the
+  // automatic movement instead of navigating away under the dialog.
+  const modalRoot = document.getElementById('modal-root');
+  if (modalRoot) {
+    modalObserver = new MutationObserver(() => {
+      if (!overlay) return;
+      if (!modalRoot.hidden && !paused) {
+        paused = true;
+        renderStep();
+      }
+    });
+    modalObserver.observe(modalRoot, { attributes: true, attributeFilter: ['hidden'] });
+    if (!modalRoot.hidden) paused = true;
+  }
+
+  renderStep();
+  goToStep(index, 'in');
 
   if (restart) markSeen(true);
 }
 
 /** Closes the tour if it is open (used when a module needs the screen back). */
 export function closeOnboarding() {
-  if (overlayNodes) finish(false);
+  if (overlay) finish(false);
 }
-
-/** Count of steps, for the Settings page to display. */
-export const STEP_COUNT = STEPS.length;
