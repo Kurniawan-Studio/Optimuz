@@ -1,0 +1,8 @@
+target
+engine/target
+data
+.git
+.env
+.env.*
+node_modules
+*.log

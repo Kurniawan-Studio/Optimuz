@@ -175,6 +175,42 @@ UI memberi tahu bahwa mode AI tidak aktif.
 
 ---
 
+## Deploy
+
+Produksi memerlukan server Rust (bukan hanya hosting statis) karena API, AI,
+dan Supabase diakses dari server.
+
+**Render (paling cepat):**
+
+1. Import repo ini di Render → **New → Blueprint**, pilih `render.yaml`.
+2. Isi secret di dashboard: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AI_API_KEY`.
+3. Deploy. Health check otomatis memakai `/api/health`.
+
+**Docker / Railway / VPS:**
+
+```bash
+bash tools/build-engine.sh          # pastikan assets/wasm terbaru
+docker build -t optimus .
+docker run -p 8080:8080 --env-file .env optimus
+```
+
+`Dockerfile` hanya menyalin `index.html`, `assets/`, dan binary server. Berkas
+`.env`, sumber Rust, serta SQL tidak masuk ke image.
+
+**Menyiapkan Supabase sekali:**
+
+```bash
+# .env.local berisi SUPABASE_URL, SUPABASE_ANON_KEY, dan SUPABASE_ACCESS_TOKEN
+node tools/supabase-setup.mjs --env .env.local
+```
+
+Skrip menerapkan `server/supabase/schema.sql` lewat Management API, lalu
+memeriksa tabel, RLS, empat kebijakan, dan akses anon. Personal access token
+hanya dipakai skrip ini; server produksi tidak membutuhkannya. Service-role key
+tidak pernah diperlukan.
+
+---
+
 ## Pengujian
 
 ```bash
@@ -219,6 +255,9 @@ tools/
   build-engine.sh
   engine-selftest.mjs
   ui-test.mjs
+  supabase-setup.mjs
+Dockerfile
+render.yaml
 ```
 
 ---

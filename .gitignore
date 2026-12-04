@@ -19,4 +19,8 @@ Thumbs.db
 
 # Local inventory data (dev fallback)
 data/
+
+# Secrets
 .env
+.env.*
+!.env.example
