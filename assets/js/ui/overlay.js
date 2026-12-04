@@ -6,7 +6,7 @@
  * the opener, which is the behaviour keyboard users expect.
  */
 
-import { h, $, clear, focusables } from './dom.js';
+import { h, focusables } from './dom.js';
 import { icon } from './icons.js';
 
 // ---------------------------------------------------------------------------
@@ -18,9 +18,9 @@ let toastSeq = 0;
 /**
  * Shows a transient notification.
  * @param {{tone?: 'ok'|'err'|'warn'|'info', title: string, text?: string, timeout?: number}} spec
- * @returns {number} toast id, pass it to `dismissToast`
+ * @returns {number} toast id
  */
-export function toast({ tone = 'info', title, text = '', timeout }) {
+function toast({ tone = 'info', title, text = '', timeout }) {
   const host = document.getElementById('toasts');
   if (!host) return -1;
 
@@ -47,18 +47,13 @@ export function toast({ tone = 'info', title, text = '', timeout }) {
   return id;
 }
 
-export function dismissToast(id) {
+function dismissToast(id) {
   const host = document.getElementById('toasts');
   if (!host) return;
   const node = host.querySelector(`[data-id="${id}"]`);
   if (!node) return;
   node.classList.add('is-leaving');
   setTimeout(() => node.remove(), 220);
-}
-
-export function clearToasts() {
-  const host = document.getElementById('toasts');
-  if (host) clear(host);
 }
 
 /** Convenience wrappers. */
@@ -234,79 +229,4 @@ export function confirmDialog({
       onClose: () => { if (!settled) { settled = true; resolve(false); } },
     });
   });
-}
-
-/**
- * Single-field prompt with validation.
- * @returns {Promise<string|null>} null when cancelled
- */
-export function promptDialog({
-  title,
-  label,
-  value = '',
-  placeholder = '',
-  hint = '',
-  confirmLabel = 'Simpan',
-  validate = null,
-}) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (v) => {
-      if (settled) return;
-      settled = true;
-      dlg.close();
-      resolve(v);
-    };
-
-    const uid = `prompt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const errorLine = h('p.field__error', { id: `${uid}-err` });
-    const input = h('input.input', {
-      id: uid,
-      type: 'text',
-      value,
-      placeholder,
-      'aria-describedby': `${uid}-err`,
-      on: {
-        keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } },
-      },
-    });
-
-    function submit() {
-      const next = input.value;
-      if (validate) {
-        const problem = validate(next);
-        if (problem) {
-          errorLine.textContent = problem;
-          field.classList.add('is-invalid');
-          input.focus();
-          return;
-        }
-      }
-      finish(next);
-    }
-
-    const field = h('div.field', {},
-      h('label.field__label', { for: uid }, label),
-      input,
-      hint ? h('p.field__hint', {}, hint) : null,
-      errorLine,
-    );
-
-    const dlg = modal({
-      title,
-      body: field,
-      actions: [
-        h('button.btn', { type: 'button', on: { click: () => finish(null) } }, 'Batal'),
-        h('button.btn.btn--primary', { type: 'button', on: { click: submit } }, confirmLabel),
-      ],
-      onClose: () => { if (!settled) { settled = true; resolve(null); } },
-    });
-
-    requestAnimationFrame(() => { input.focus(); input.select(); });
-  });
-}
-
-/** True while any modal is open — views can pause expensive work. */
-export function isModalOpen() {
-  return openCount > 0;
 }

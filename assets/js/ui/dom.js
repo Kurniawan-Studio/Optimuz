@@ -144,13 +144,6 @@ export function clear(node) {
   return node;
 }
 
-/** Replace the contents of a node. */
-export function mount(node, ...children) {
-  clear(node);
-  children.flat().forEach((c) => appendChild(node, c));
-  return node;
-}
-
 /** querySelector with a dev-time error instead of a silent null. */
 export function $(sel, root = document) {
   const node = root.querySelector(sel);

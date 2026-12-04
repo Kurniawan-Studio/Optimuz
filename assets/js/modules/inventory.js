@@ -1,809 +1,523 @@
 /**
- * Inventory — the stock lot register.
- *
- * This is the most important data-entry screen: every lot recorded here feeds
- * the FEFO allocation, the waste-risk estimate and the purchase optimizer.
- * The golden rule of this module is honesty about dates — only `expires_on`
- * (typed by the user) and the explicitly labelled `usable_days` estimate are
- * ever shown; the browser never invents an expiry date.
+ * Inventory screen: overview stats, search, filters and the item list.
+ * The server has already validated every item; this module only presents it.
  */
 
-import { h } from '../ui/dom.js';
+import { h, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
+import { modal, confirmDialog, notify } from '../ui/overlay.js';
+import { api } from '../core/api.js';
+import { requiresLogin } from '../core/app.js';
 import {
-  pageHead, card, stat, kpi, badge, alert, emptyState, field,
-  textInput, numberInput, select, checkbox, table, verdict, expiryChip,
-  skeleton,
-} from '../ui/components.js';
-import { hbarChart } from '../ui/charts.js';
-import { notify, modal, confirmDialog } from '../ui/overlay.js';
-import {
-  session, getProfile, addInventory, updateInventory,
-  removeInventory, removeInventoryMany,
-} from '../core/session.js';
-import { runAnalyze, errorEnvelope } from '../core/engine.js';
-import { CATEGORIES, SAMPLE_INGREDIENTS, sampleInventory } from '../data/dataset.js';
-import {
-  rupiah, num, dateOnly, parseISODate, shiftISO, todayISO, dayDelta,
+  formatDate, formatDateLong, formatQuantity, plural,
 } from '../core/format.js';
-import { refresh } from '../core/router.js';
+import { openItemForm } from './item-form.js';
 
-export const route = 'inventory';
-export const title = 'Inventori Pintar';
-export const iconName = 'inventory';
+const TONES = {
+  expired: 'err',
+  expiring: 'warn',
+  ok: 'ok',
+  no_expiry: 'muted',
+  unconfirmed: 'info',
+};
 
-/** The route path currently in the address bar, without `#`, `/` or query. */
-function currentPath() {
-  return location.hash.replace(/^#\/?/, '').split('?')[0];
+const state = {
+  items: [],
+  loading: true,
+  error: null,
+  query: '',
+  filter: 'all',
+  sort: 'recent',
+};
+
+let page = null;
+let statsHost = null;
+let listHost = null;
+let chipsHost = null;
+let countLabel = null;
+let searchInput = null;
+let sortSelect = null;
+let loadToken = 0;
+
+function statusOf(item) {
+  if (item && item.status && item.status.status) return item.status.status;
+  return item && item.expiration_date ? 'ok' : 'no_expiry';
 }
 
-/** Result of the last "Analisis stok", kept across re-renders of this visit. */
-let analyzeEnvelope = null;
-let analyzeBusy = false;
-/** Currently open add/edit dialog, closed by `cleanup`. */
-let openDialog = null;
-/** Bulk selection: ids of the checked rows. */
-const selected = new Set();
-/** Nodes updated in place so toggling a checkbox does not rebuild the table. */
-let selCount = null;
-let bulkBtn = null;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Formats a stored `YYYY-MM-DD`; falls back to the stored string itself. */
-function fmtDate(iso) {
-  const d = parseISODate(iso);
-  return d ? dateOnly(d) : String(iso);
+function isAttention(item) {
+  const status = statusOf(item);
+  return status === 'expired' || status === 'expiring';
 }
 
-function setFieldError(fieldNode, message) {
-  if (!fieldNode) return;
-  const slot = fieldNode.querySelector('.field__error');
-  if (slot) slot.textContent = message || '—';
-  fieldNode.classList.toggle('is-invalid', !!message);
+const FILTERS = [
+  { id: 'all', label: 'Semua', match: () => true },
+  { id: 'attention', label: 'Perlu perhatian', match: isAttention },
+  { id: 'expired', label: 'Kedaluwarsa', match: (item) => statusOf(item) === 'expired' },
+  { id: 'undated', label: 'Tanpa tanggal', match: (item) => statusOf(item) === 'no_expiry' },
+  { id: 'unconfirmed', label: 'Belum dikonfirmasi', match: (item) => statusOf(item) === 'unconfirmed' },
+];
+
+function filterCount(filter) {
+  return state.items.filter(filter.match).length;
 }
 
-function raw(node) {
-  return String(node.value || '').trim();
+function matchesQuery(item) {
+  const q = state.query.trim().toLowerCase();
+  if (!q) return true;
+  const meta = item.extracted_metadata || {};
+  return [item.name, item.description, meta.category, meta.storage_location, meta.condition]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(q));
 }
 
-/** Retail value of the recorded lots: a trivial sum of stored records. */
-function inventoryValue() {
-  return session.inventory.reduce(
-    (sum, row) => sum + (Number(row.quantity) || 0) * (Number(row.unit_price_idr) || 0),
-    0,
-  );
-}
+function visibleItems() {
+  const filter = FILTERS.find((entry) => entry.id === state.filter) || FILTERS[0];
+  const rows = state.items.filter((item) => filter.match(item) && matchesQuery(item));
 
-function isLowStock(row) {
-  return row.min_stock !== null && row.min_stock !== undefined
-    && Number(row.quantity) <= Number(row.min_stock);
-}
-
-function setBusy(id, on) {
-  const btn = document.getElementById(id);
-  if (!btn) return;
-  btn.disabled = on;
-  btn.classList.toggle('is-loading', on);
-}
-
-// ---------------------------------------------------------------------------
-// Table cells
-// ---------------------------------------------------------------------------
-
-/**
- * Expiry column: a stored date, a clearly labelled estimate derived from the
- * stored purchase date, or "no date" — never a guessed date.
- */
-function expiryCell(row) {
-  if (row.expires_on) return fmtDate(row.expires_on);
-  if (row.purchased_on && row.usable_days !== null && row.usable_days !== undefined) {
-    const estimated = shiftISO(row.purchased_on, Number(row.usable_days));
-    if (estimated) return `Perkiraan: ${fmtDate(estimated)}`;
-    return `Perkiraan: ${num(row.usable_days)} hari sejak pembelian`;
-  }
-  return 'Tanpa tanggal';
-}
-
-function statusCell(row) {
-  const days = row.expires_on ? dayDelta(todayISO(), row.expires_on) : null;
-  const chips = [expiryChip(days, row.expires_on)];
-  if (isLowStock(row)) chips.push(badge('Stok menipis', 'warn'));
-  return h('div.row', {}, ...chips);
-}
-
-function selectCell(row) {
-  return h('label.check', {},
-    h('input', {
-      type: 'checkbox',
-      checked: selected.has(row.id),
-      on: { change: (e) => toggleSelected(row.id, e.target.checked) },
-    }),
-    h('span.sr-only', {}, `Pilih ${row.name}`),
-  );
-}
-
-function actionCell(row) {
-  return h('div.row-actions', {},
-    h('button.iconbtn', {
-      type: 'button',
-      'aria-label': `Ubah stok ${row.name}`,
-      title: 'Ubah',
-      on: { click: () => openLotModal(row) },
-    }, icon('edit', { size: 15 })),
-    h('button.iconbtn', {
-      type: 'button',
-      'aria-label': `Hapus stok ${row.name}`,
-      title: 'Hapus',
-      on: { click: () => deleteLot(row) },
-    }, icon('trash', { size: 15 })),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Sections
-// ---------------------------------------------------------------------------
-
-function statsCard() {
-  const lots = session.inventory;
-  const today = todayISO();
-  const soon = lots.filter((row) => {
-    if (!row.expires_on) return false;
-    const days = dayDelta(today, row.expires_on);
-    return days !== null && days <= 7;
-  }).length;
-  const low = lots.filter(isLowStock).length;
-  const undated = lots.filter((row) => !row.expires_on).length;
-
-  return card({
-    title: 'Ringkasan stok',
-    hint: 'Dihitung langsung dari catatan lot pada perangkat ini.',
-    body: [kpi(
-      stat('Jumlah lot', num(lots.length)),
-      stat('Nilai stok (dari harga tercatat)', rupiah(inventoryValue()), {
-        title: 'Jumlah dikalikan harga satuan tercatat — bukan harga pasar.',
-      }),
-      stat('Kedaluwarsa ≤ 7 hari', num(soon)),
-      stat('Di bawah stok minimum', num(low)),
-      stat('Tanpa tanggal kedaluwarsa', num(undated)),
-    )],
-  });
-}
-
-function toggleSelected(id, checked) {
-  if (checked) selected.add(id);
-  else selected.delete(id);
-  if (selCount && selCount.isConnected) {
-    selCount.textContent = selected.size
-      ? `${selected.size} lot dipilih`
-      : 'Pilih beberapa lot untuk menghapus sekaligus.';
-  }
-  if (bulkBtn && bulkBtn.isConnected) bulkBtn.disabled = selected.size === 0;
-}
-
-async function bulkDelete() {
-  const ids = [...selected].filter((id) => session.inventory.some((r) => r.id === id));
-  if (!ids.length) return;
-
-  const ok = await confirmDialog({
-    title: 'Hapus lot terpilih',
-    message: `${ids.length} lot akan dihapus permanen beserta datanya.`,
-    confirmLabel: 'Hapus',
-    danger: true,
-  });
-  if (!ok) return;
-
-  try {
-    await removeInventoryMany(ids);
-    selected.clear();
-    notify.ok('Lot dihapus', `${ids.length} lot dihapus.`);
-    refresh();
-  } catch (err) {
-    notify.err('Gagal menghapus lot', err.message);
-  }
-}
-
-function listCard() {
-  const lots = session.inventory;
-
-  if (!lots.length) {
-    return card({
-      title: 'Daftar stok',
-      body: [emptyState({
-        iconName: 'inventory',
-        title: 'Belum ada lot stok',
-        text: 'Catat stok satu per satu, atau muat stok contoh yang sepenuhnya bisa diedit dan dihapus.',
-        action: h('div.row', {},
-          h('button.btn.btn--primary', {
-            type: 'button',
-            on: { click: seedSample },
-          }, icon('layers', { size: 15 }), ' Muat stok contoh'),
-          h('button.btn', {
-            type: 'button',
-            on: { click: () => openLotModal(null) },
-          }, icon('plus', { size: 15 }), ' Tambah manual'),
-        ),
-      })],
+  if (state.sort === 'name') {
+    rows.sort((a, b) => String(a.name).localeCompare(String(b.name), 'id'));
+  } else if (state.sort === 'expiry') {
+    rows.sort((a, b) => {
+      const da = a.expiration_date || '';
+      const db = b.expiration_date || '';
+      if (da && db) return da.localeCompare(db);
+      if (da) return -1;
+      if (db) return 1;
+      return String(a.name).localeCompare(String(b.name), 'id');
     });
+  } else {
+    rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   }
+  return rows;
+}
 
-  selCount = h('span.muted.tiny', {},
-    selected.size ? `${selected.size} lot dipilih` : 'Pilih beberapa lot untuk menghapus sekaligus.');
-  bulkBtn = h('button.btn.btn--danger.btn--sm', {
+function badge(item) {
+  const status = item.status || {};
+  const tone = TONES[status.status] || 'muted';
+  return h('span.badge', { dataset: { tone } }, status.label || 'Tanpa tanggal');
+}
+
+function setFilter(id) {
+  state.filter = id;
+  paint();
+}
+
+function statCard(id, label, value, hint, tone = '') {
+  return h(`button.stat${tone ? `.stat--${tone}` : ''}`, {
     type: 'button',
-    disabled: selected.size === 0,
-    on: { click: bulkDelete },
-  }, icon('trash', { size: 14 }), ' Hapus terpilih');
+    'aria-pressed': String(state.filter === id),
+    on: { click: () => setFilter(id) },
+  },
+    h('span.stat__label', {}, label),
+    h('span.stat__value', {}, String(value)),
+    h('span.stat__hint', {}, hint),
+  );
+}
 
-  const columns = [
-    { key: 'sel', label: 'Pilih', render: selectCell },
-    { key: 'name', label: 'Bahan' },
-    { key: 'category', label: 'Kategori' },
-    { key: 'quantity', label: 'Jumlah', num: true, render: (r) => num(r.quantity) },
-    { key: 'unit', label: 'Satuan' },
-    { key: 'unit_price_idr', label: 'Harga satuan', num: true, render: (r) => rupiah(r.unit_price_idr) },
-    { key: 'expires_on', label: 'Kedaluwarsa', render: expiryCell },
-    { key: 'status', label: 'Status', render: statusCell },
-    { key: 'aksi', label: 'Aksi', render: actionCell },
+function renderStats() {
+  if (!statsHost) return;
+  const total = state.items.length;
+  const attention = state.items.filter(isAttention).length;
+  const expired = state.items.filter((item) => statusOf(item) === 'expired').length;
+  const undated = state.items.filter((item) => statusOf(item) === 'no_expiry').length;
+  const risk = state.items.find((item) => item.status && item.status.risk_days);
+  const riskDays = risk ? risk.status.risk_days : 7;
+
+  clear(statsHost);
+  statsHost.append(
+    statCard('all', 'Total barang', total, 'Seluruh inventaris'),
+    statCard('attention', 'Segera', attention, `Dalam ${riskDays} hari`, 'warn'),
+    statCard('expired', 'Kedaluwarsa', expired, 'Sudah lewat', 'err'),
+    statCard('undated', 'Tanpa tanggal', undated, 'Tidak dipaksakan', 'muted'),
+  );
+}
+
+function renderChips() {
+  if (!chipsHost) return;
+  clear(chipsHost);
+  for (const filter of FILTERS) {
+    const count = filterCount(filter);
+    const show = filter.id !== 'unconfirmed' || count > 0;
+    if (!show) continue;
+    chipsHost.appendChild(
+      h('button.chip', {
+        type: 'button',
+        'aria-pressed': String(state.filter === filter.id),
+        on: { click: () => setFilter(filter.id) },
+      }, `${filter.label}${filter.id === 'all' ? '' : ` (${count})`}`),
+    );
+  }
+}
+
+function itemMeta(item) {
+  const meta = item.extracted_metadata || {};
+  const parts = [];
+  if (meta.category) parts.push(meta.category);
+  if (meta.quantity !== null && meta.quantity !== undefined) {
+    parts.push(formatQuantity(meta.quantity, meta.unit));
+  }
+  if (meta.storage_location) parts.push(meta.storage_location);
+  if (item.expiration_date) {
+    parts.push(`Kedaluwarsa ${formatDate(item.expiration_date)}`);
+  } else if (meta.ambiguous_dates && meta.ambiguous_dates.length) {
+    parts.push(`Tanggal belum jelas: ${formatDate(meta.ambiguous_dates[0])}`);
+  }
+  return parts;
+}
+
+function openDetail(item) {
+  const meta = item.extracted_metadata || {};
+  const attributes = meta.attributes && typeof meta.attributes === 'object'
+    ? Object.entries(meta.attributes)
+    : [];
+  const warnings = (Array.isArray(meta.warnings) ? meta.warnings : [])
+    .filter((warning) => !/^Tanggal \d{4}-\d{2}-\d{2} belum jelas/.test(warning));
+
+  const ambiguous = Array.isArray(meta.ambiguous_dates) ? meta.ambiguous_dates : [];
+  const expiryCell = item.expiration_date
+    ? formatDateLong(item.expiration_date)
+    : ambiguous.length
+      ? `Belum dikonfirmasi: ${formatDateLong(ambiguous[0])}`
+      : 'Tidak ada tanggal';
+
+  const cells = [
+    ['Kedaluwarsa', expiryCell],
+    ['Jumlah', formatQuantity(meta.quantity, meta.unit) || 'Tidak disebutkan'],
+    ['Kategori', meta.category || 'Tidak disebutkan'],
+    ['Lokasi', meta.storage_location || 'Tidak disebutkan'],
+    ['Kondisi', meta.condition || 'Tidak disebutkan'],
+    ['Garansi', meta.warranty_until ? formatDateLong(meta.warranty_until) : 'Tidak ada'],
+    ['Tanggal beli', meta.purchase_date ? formatDateLong(meta.purchase_date) : 'Tidak ada'],
+    ['Ditambahkan', formatDate(String(item.created_at || '').slice(0, 10)) || '—'],
   ];
 
-  return card({
-    title: 'Daftar stok',
-    hint: `${lots.length} lot tercatat pada profil aktif.`,
-    body: [
-      h('div.row.row--between', {}, selCount, bulkBtn),
-      table({
-        columns,
-        rows: lots,
-        empty: 'Belum ada lot.',
-        compact: true,
-        rowKey: (row) => row.id,
-        caption: 'Daftar lot stok profil aktif',
-      }),
-    ],
-  });
-}
+  const detail = h('div.detail', {},
+    h('div.detail__top', {},
+      h('div', {},
+        h('div.item__title', {}, h('span.item__name', {}, item.name)),
+        h('p.detail__desc', {}, item.description || 'Tidak ada deskripsi.'),
+      ),
+      h('div.detail__status', {},
+        badge(item),
+        h('small', {}, statusOf(item) === 'no_expiry'
+          ? 'Barang tetap tersimpan tanpa tanggal.'
+          : 'Dihitung oleh mesin Rust.'),
+      ),
+    ),
 
-// ---------------------------------------------------------------------------
-// Add / edit dialog
-// ---------------------------------------------------------------------------
+    h('div', {},
+      h('h4', {}, 'Detail terstruktur'),
+      h('div.meta-grid', {}, ...cells.map(([label, value]) => h('div.meta', {},
+        h('span.meta__label', {}, label),
+        h('span.meta__value', {}, value),
+      ))),
+    ),
 
-function openLotModal(existing) {
-  const isEdit = !!existing;
-  const uid = `lot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const ingListId = `${uid}-ing`;
-  const unitListId = `${uid}-unit`;
+    attributes.length
+      ? h('div', {},
+          h('h4', {}, 'Atribut tambahan'),
+          h('dl.attr-list', {}, ...attributes.map(([key, value]) => h('div.attr', {},
+            h('dt', {}, key),
+            h('dd', {}, String(value)),
+          ))),
+        )
+      : null,
 
-  // Known ingredient ids: the sample dataset plus every id already in stock.
-  const known = new Map();
-  for (const ing of SAMPLE_INGREDIENTS) known.set(ing.id, ing);
-  for (const row of session.inventory) {
-    if (!known.has(row.ingredient_id)) {
-      known.set(row.ingredient_id, {
-        id: row.ingredient_id, name: row.name, category: row.category, unit: row.unit,
-      });
-    }
-  }
+    meta.ambiguous_dates && meta.ambiguous_dates.length
+      ? h('div.alert.alert--warn', {},
+          icon('warning', { size: 17 }),
+          h('div', {},
+            h('div.alert__title', {}, 'Tanggal perlu dikonfirmasi'),
+            h('div', {}, `Teks menyebut ${meta.ambiguous_dates.map(formatDate).join(', ')} tanpa menjelaskan artinya. Tanggal ini tidak dipakai sebagai kedaluwarsa.`),
+          ),
+        )
+      : null,
 
-  const blank = (v) => (v === null || v === undefined ? '' : v);
+    warnings.length
+      ? h('div', {},
+          h('h4', {}, 'Catatan analisis'),
+          h('ul.warnlist', {}, ...warnings.map((warning) => h('li', {}, warning))),
+        )
+      : null,
 
-  const inputs = {
-    ingredient_id: textInput({
-      value: existing ? existing.ingredient_id : '',
-      name: 'ingredient_id',
-      placeholder: 'beras',
-      attrs: { list: ingListId },
-    }),
-    name: textInput({ value: existing ? existing.name : '', name: 'name', placeholder: 'Beras' }),
-    category: select({
-      value: existing ? (existing.category || 'Lainnya') : 'Lainnya',
-      options: CATEGORIES.map((c) => [c, c]),
-      name: 'category',
-    }),
-    quantity: numberInput({ value: existing ? blank(existing.quantity) : '', min: 0, step: 'any', name: 'quantity' }),
-    unit: textInput({
-      value: existing ? blank(existing.unit) : '',
-      name: 'unit',
-      placeholder: 'kg',
-      attrs: { list: unitListId },
-    }),
-    unit_price_idr: numberInput({
-      value: existing ? blank(existing.unit_price_idr) : '',
-      min: 0, step: 1, name: 'unit_price_idr',
-    }),
-    purchased_on: textInput({ type: 'date', value: existing ? blank(existing.purchased_on) : '', name: 'purchased_on' }),
-    expires_on: textInput({ type: 'date', value: existing ? blank(existing.expires_on) : '', name: 'expires_on' }),
-    usable_days: numberInput({ value: existing ? blank(existing.usable_days) : '', min: 0, step: 1, name: 'usable_days' }),
-    min_stock: numberInput({ value: existing ? blank(existing.min_stock) : '', min: 0, step: 'any', name: 'min_stock' }),
-  };
-
-  // Picking a known id pre-fills the descriptive fields, but never overwrites
-  // what the user already typed.
-  inputs.ingredient_id.addEventListener('change', () => {
-    const ing = known.get(raw(inputs.ingredient_id));
-    if (!ing) return;
-    if (!raw(inputs.name)) inputs.name.value = ing.name || '';
-    if (ing.category && inputs.category.value === 'Lainnya') inputs.category.value = ing.category;
-    if (ing.unit && !raw(inputs.unit)) inputs.unit.value = ing.unit;
-  });
-
-  const fields = {
-    ingredient_id: field({
-      label: 'Id bahan',
-      hint: 'Pilih dari daftar atau ketik id baru. Id menghubungkan stok, harga dan masakan.',
-      input: inputs.ingredient_id,
-      required: true,
-    }),
-    name: field({
-      label: 'Nama bahan',
-      hint: 'Nama yang tampil pada daftar dan laporan.',
-      input: inputs.name,
-      required: true,
-    }),
-    category: field({ label: 'Kategori', input: inputs.category }),
-    quantity: field({
-      label: 'Jumlah',
-      hint: 'Kuantitas fisik pada lot ini.',
-      input: inputs.quantity,
-      required: true,
-    }),
-    unit: field({
-      label: 'Satuan',
-      hint: 'mis. kg, liter, butir, ikat, pcs, bungkus.',
-      input: inputs.unit,
-    }),
-    unit_price_idr: field({
-      label: 'Harga satuan (Rp)',
-      hint: 'Kosongkan jika belum tahu — dianggap Rp 0 dan tidak mengubah nilai stok.',
-      input: inputs.unit_price_idr,
-    }),
-    purchased_on: field({ label: 'Tanggal beli', input: inputs.purchased_on }),
-    expires_on: field({
-      label: 'Tanggal kedaluwarsa (opsional)',
-      hint: 'Kosongkan jika Anda tidak tahu tanggalnya — aplikasi tidak akan menebak.',
-      input: inputs.expires_on,
-    }),
-    usable_days: field({
-      label: 'Perkiraan masa simpan (hari sejak pembelian)',
-      hint: 'Ini perkiraan, bukan tanggal kedaluwarsa nyata.',
-      input: inputs.usable_days,
-    }),
-    min_stock: field({
-      label: 'Stok minimum (opsional)',
-      hint: 'Bila stok turun ke bawah angka ini, baris ditandai "Stok menipis".',
-      input: inputs.min_stock,
-    }),
-  };
-
-  // When both bases are filled the dated one wins; say so before saving.
-  const bothWarn = alert({
-    tone: 'warn',
-    title: 'Dua dasar kedaluwarsa terisi',
-    body: 'Tanggal kedaluwarsa yang Anda isi yang dipakai (dasar bertanggal); perkiraan masa simpan diabaikan untuk lot ini.',
-  });
-  bothWarn.classList.add('hidden');
-  const syncBasis = () => {
-    const both = raw(inputs.expires_on) !== '' && raw(inputs.usable_days) !== '';
-    bothWarn.classList.toggle('hidden', !both);
-  };
-  inputs.expires_on.addEventListener('change', syncBasis);
-  inputs.usable_days.addEventListener('input', syncBasis);
-
-  const body = h('div.stack', {},
-    h('div.grid.grid--2', {}, ...Object.values(fields)),
-    bothWarn,
-    h('datalist', { id: ingListId },
-      ...[...known.values()].map((i) => h('option', { value: i.id, label: i.name || i.id }))),
-    h('datalist', { id: unitListId },
-      ...['kg', 'liter', 'butir', 'ikat', 'pcs', 'bungkus'].map((u) => h('option', { value: u }))),
+    h('div', {},
+      h('h4', {}, 'Deskripsi asli'),
+      h('p.detail__desc', {}, item.description || 'Tidak ada deskripsi.'),
+    ),
   );
 
-  let saving = false;
-
-  async function save() {
-    if (saving) return;
-    const errors = {};
-
-    if (raw(inputs.ingredient_id) === '') errors.ingredient_id = 'Id bahan wajib diisi — pilih dari daftar atau ketik sendiri.';
-    if (raw(inputs.name) === '') errors.name = 'Nama bahan wajib diisi.';
-
-    const qty = Number(inputs.quantity.value);
-    if (raw(inputs.quantity) === '' || !Number.isFinite(qty) || qty < 0) {
-      errors.quantity = 'Jumlah harus angka nol atau lebih.';
-    }
-
-    const priceRaw = raw(inputs.unit_price_idr);
-    const price = Number(priceRaw);
-    if (priceRaw !== '' && (!Number.isFinite(price) || price < 0)) {
-      errors.unit_price_idr = 'Harga satuan harus angka nol atau lebih.';
-    }
-
-    const purchased = raw(inputs.purchased_on);
-    if (purchased && !parseISODate(purchased)) {
-      errors.purchased_on = 'Tanggal beli tidak valid (format YYYY-MM-DD).';
-    }
-
-    const expires = raw(inputs.expires_on);
-    if (expires && !parseISODate(expires)) {
-      errors.expires_on = 'Tanggal kedaluwarsa tidak valid (format YYYY-MM-DD).';
-    }
-
-    const usableRaw = raw(inputs.usable_days);
-    if (usableRaw !== '' && (!Number.isFinite(Number(usableRaw)) || Number(usableRaw) < 0)) {
-      errors.usable_days = 'Perkiraan masa simpan harus angka nol atau lebih.';
-    }
-
-    const minRaw = raw(inputs.min_stock);
-    if (minRaw !== '' && (!Number.isFinite(Number(minRaw)) || Number(minRaw) < 0)) {
-      errors.min_stock = 'Stok minimum harus angka nol atau lebih.';
-    }
-
-    for (const [key, node] of Object.entries(fields)) setFieldError(node, errors[key] || '');
-    if (Object.keys(errors).length) {
-      notify.err('Periksa kembali isian', 'Data belum disimpan.');
-      const first = inputs[Object.keys(errors)[0]];
-      if (first) first.focus();
-      return;
-    }
-
-    const patch = {
-      ingredient_id: raw(inputs.ingredient_id),
-      name: raw(inputs.name),
-      category: inputs.category.value || 'Lainnya',
-      quantity: qty,
-      unit: raw(inputs.unit),
-      unit_price_idr: priceRaw === '' ? 0 : price,
-      purchased_on: purchased || null,
-      expires_on: expires || null,
-      usable_days: usableRaw === '' ? null : Number(usableRaw),
-      min_stock: minRaw === '' ? null : Number(minRaw),
-    };
-
-    saving = true;
-    const saveBtn = document.getElementById(`${uid}-save`);
-    if (saveBtn) {
-      saveBtn.disabled = true;
-      saveBtn.classList.add('is-loading');
-    }
-
-    try {
-      if (isEdit) await updateInventory(existing.id, patch);
-      else await addInventory(patch);
-      notify.ok(isEdit ? 'Lot diperbarui' : 'Stok ditambahkan', `${patch.name} tersimpan.`);
-      dlg.close();
-      refresh();
-      // The view was rebuilt: return focus to a stable control.
-      requestAnimationFrame(() => {
-        const btn = document.getElementById('inv-add');
-        if (btn) btn.focus();
-      });
-    } catch (err) {
-      // Never clear the dialog on failure — the user's typing stays intact.
-      notify.err('Gagal menyimpan stok', err.message);
-    } finally {
-      saving = false;
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.classList.remove('is-loading');
-      }
-    }
-  }
-
   const dlg = modal({
-    title: isEdit ? 'Ubah lot stok' : 'Tambah stok',
-    body,
+    title: 'Detail barang',
+    body: detail,
+    wide: true,
     actions: [
-      h('button.btn', { type: 'button', on: { click: () => dlg.close() } }, 'Batal'),
-      h('button.btn.btn--primary', {
+      h('button.btn.btn--danger', {
         type: 'button',
-        id: `${uid}-save`,
-        on: { click: save },
-      }, isEdit ? 'Simpan perubahan' : 'Tambah stok'),
+        on: {
+          click: async () => {
+            const confirmed = await confirmDialog({
+              title: 'Hapus barang?',
+              message: `"${item.name}" akan dihapus dari inventaris. Tindakan ini tidak dapat dibatalkan.`,
+              confirmLabel: 'Hapus',
+              cancelLabel: 'Batal',
+              danger: true,
+            });
+            if (!confirmed) return;
+            try {
+              await api.deleteItem(item.id);
+              dlg.close();
+              notify.ok('Barang dihapus', item.name);
+              await load();
+            } catch (err) {
+              notify.err('Gagal menghapus', err && err.message ? err.message : 'Coba lagi.');
+            }
+          },
+        },
+      }, 'Hapus'),
+      h('button.btn', {
+        type: 'button',
+        on: {
+          click: () => {
+            dlg.close();
+            openItemForm({ item, onSaved: () => load() });
+          },
+        },
+      }, icon('edit', { size: 15 }), 'Ubah'),
+      h('button.btn.btn--primary', { type: 'button', on: { click: () => dlg.close() } }, 'Tutup'),
     ],
-    onClose: () => { openDialog = null; },
   });
-  openDialog = dlg;
 }
 
-// ---------------------------------------------------------------------------
-// Actions
-// ---------------------------------------------------------------------------
+function itemRow(item) {
+  const meta = itemMeta(item);
+  return h('article.item', {},
+    h('div.item__main', {},
+      h('button.item__open', {
+        type: 'button',
+        'aria-label': `Buka detail ${item.name}`,
+        on: { click: () => openDetail(item) },
+      },
+        h('span.item__title', {}, h('span.item__name', {}, item.name)),
+        h('span.item__meta', {},
+          ...meta.map((part) => h('span', {}, part)),
+        ),
+      ),
+    ),
+    h('div.item__side', {},
+      badge(item),
+      h('div.item__actions', {},
+        h('button.iconbtn', {
+          type: 'button',
+          'aria-label': `Ubah ${item.name}`,
+          title: 'Ubah',
+          on: { click: () => openItemForm({ item, onSaved: () => load() }) },
+        }, icon('edit', { size: 15 })),
+        h('button.iconbtn.iconbtn--danger', {
+          type: 'button',
+          'aria-label': `Hapus ${item.name}`,
+          title: 'Hapus',
+          on: {
+            click: async () => {
+              const confirmed = await confirmDialog({
+                title: 'Hapus barang?',
+                message: `"${item.name}" akan dihapus dari inventaris.`,
+                confirmLabel: 'Hapus',
+                cancelLabel: 'Batal',
+                danger: true,
+              });
+              if (!confirmed) return;
+              try {
+                await api.deleteItem(item.id);
+                notify.ok('Barang dihapus', item.name);
+                await load();
+              } catch (err) {
+                notify.err('Gagal menghapus', err && err.message ? err.message : 'Coba lagi.');
+              }
+            },
+          },
+        }, icon('trash', { size: 15 })),
+      ),
+    ),
+  );
+}
 
-async function deleteLot(row) {
-  const qty = `${num(row.quantity)}${row.unit ? ` ${row.unit}` : ''}`;
-  const ok = await confirmDialog({
-    title: 'Hapus lot stok?',
-    message: `Lot "${row.name}" (${qty}) akan dihapus permanen.`,
-    confirmLabel: 'Hapus',
-    danger: true,
-  });
-  if (!ok) return;
+function renderList() {
+  if (!listHost) return;
+  const rows = visibleItems();
 
-  try {
-    await removeInventory(row.id);
-    selected.delete(row.id);
-    notify.ok('Lot dihapus', row.name);
-    refresh();
-  } catch (err) {
-    notify.err('Gagal menghapus lot', err.message);
+  if (countLabel) {
+    countLabel.textContent = state.items.length
+      ? `${rows.length} dari ${plural(state.items.length, 'barang', 'barang')}`
+      : 'Belum ada barang';
   }
-}
 
-async function seedSample() {
-  try {
-    for (const row of sampleInventory()) {
-      await addInventory({ ...row, ingredient_id: row.id, source: 'sample' });
-    }
-    notify.ok('Stok contoh dimuat', 'Semua baris bisa diedit atau dihapus.');
-    refresh();
-  } catch (err) {
-    notify.err('Gagal memuat stok contoh', err.message);
+  clear(listHost);
+
+  if (state.loading) {
+    listHost.appendChild(h('div.loading', {},
+      h('div.skeleton'), h('div.skeleton'), h('div.skeleton'),
+    ));
+    return;
   }
+
+  if (state.error) {
+    listHost.appendChild(h('div.alert.alert--err', {},
+      icon('error', { size: 18 }),
+      h('div', {},
+        h('div.alert__title', {}, 'Inventaris gagal dimuat'),
+        h('div', {}, state.error.message || 'Server tidak merespons.'),
+        h('button.btn.btn--sm', {
+          type: 'button',
+          style: { marginTop: '10px' },
+          on: { click: () => load() },
+        }, 'Coba lagi'),
+      ),
+    ));
+    return;
+  }
+
+  if (!rows.length) {
+    const hasItems = state.items.length > 0;
+    listHost.appendChild(h('div.empty', {},
+      h('div.empty__icon', {}, icon(hasItems ? 'search' : 'inventory', { size: 22 })),
+      h('div.empty__title', {}, hasItems ? 'Tidak ada barang yang cocok' : 'Inventaris masih kosong'),
+      h('p.empty__text', {}, hasItems
+        ? 'Ubah kata pencarian atau pilih filter lain.'
+        : 'Tambahkan barang pertama. AI akan membaca deskripsi dan menyusun detailnya untuk Anda.'),
+      hasItems
+        ? h('button.btn', {
+            type: 'button',
+            on: {
+              click: () => {
+                state.query = '';
+                state.filter = 'all';
+                if (searchInput) searchInput.value = '';
+                paint();
+              },
+            },
+          }, 'Reset pencarian')
+        : h('button.btn.btn--primary', { type: 'button', on: { click: addItem } }, 'Tambah barang'),
+    ));
+    return;
+  }
+
+  listHost.appendChild(h('div.list', {}, ...rows.map(itemRow)));
 }
 
-async function runStockAnalysis() {
-  if (analyzeBusy) return;
-  analyzeBusy = true;
-  setBusy('inv-analyze', true);
+function paint() {
+  renderStats();
+  renderChips();
+  renderList();
+}
+
+async function load() {
+  const token = (loadToken += 1);
+  state.loading = true;
+  state.error = null;
+  paint();
   try {
-    analyzeEnvelope = await runAnalyze({ label: 'Analisis stok' });
-    if (analyzeEnvelope.status === 'error') {
-      // Covers the engine-not-ready case: `runAnalyze` reports it as `error`.
-      notify.err('Analisis tidak berjalan', analyzeEnvelope.explanation || analyzeEnvelope.message);
-    } else {
-      notify.ok('Analisis selesai', analyzeEnvelope.message);
-    }
+    const payload = await api.listItems();
+    if (token !== loadToken) return;
+    state.items = Array.isArray(payload && payload.items) ? payload.items : [];
   } catch (err) {
-    console.error('[OPTIMUS] analisis stok gagal', err);
-    analyzeEnvelope = errorEnvelope('household_analyze', err);
-    notify.err('Analisis gagal', err.message);
+    if (token !== loadToken) return;
+    state.error = err;
   } finally {
-    analyzeBusy = false;
-    setBusy('inv-analyze', false);
-    refresh();
+    if (token === loadToken) {
+      state.loading = false;
+      paint();
+    }
   }
+  return state.items;
 }
 
-// ---------------------------------------------------------------------------
-// Analysis result
-// ---------------------------------------------------------------------------
-
-function basisBadge(basis) {
-  if (basis === 'dated') return badge('Bertanggal', 'info');
-  if (basis === 'estimated') return badge('Perkiraan', 'warn');
-  return badge('Tanpa tanggal', '');
+export function addItem() {
+  if (requiresLogin()) return;
+  openItemForm({ onSaved: () => load() });
 }
 
-function dayKey(value) {
-  return value === null || value === undefined ? Number.POSITIVE_INFINITY : Number(value);
+export function refreshInventory() {
+  return load();
 }
-
-function violationsText(env) {
-  const list = env.violations || [];
-  if (!list.length) return env.message || 'Data input tidak valid.';
-  return list.slice(0, 5).map((v) => `${v.field || 'data'}: ${v.message}`).join(' · ');
-}
-
-function analyzeCard() {
-  if (analyzeBusy) {
-    return card({ title: 'Hasil analisis', body: [skeleton(5)] });
-  }
-  if (!analyzeEnvelope) return null;
-
-  const env = analyzeEnvelope;
-  const sol = env.solution;
-  const body = [verdict(env)];
-
-  if (env.status === 'error') {
-    body.push(alert({
-      tone: 'err',
-      title: 'Analisis tidak dapat dijalankan',
-      body: env.explanation || env.message || 'Kesalahan tidak diketahui.',
-    }));
-  } else if (env.status === 'invalid') {
-    body.push(alert({
-      tone: 'warn',
-      title: `${(env.violations || []).length} masalah pada data stok`,
-      body: violationsText(env),
-    }));
-  }
-
-  if (sol) {
-    const m = sol.metrics || {};
-    body.push(card({
-      title: 'Metrik analisis',
-      sunk: true,
-      body: [kpi(
-        stat('Nilai inventori', rupiah(m.inventory_value_idr)),
-        stat('Nilai kedaluwarsa', rupiah(m.expired_value_idr)),
-        stat('Nilai berisiko', rupiah(m.at_risk_value_idr)),
-        stat('Stok menipis', num(m.low_stock_count)),
-        stat('Segera kedaluwarsa', num(m.expiring_count)),
-        stat('Tanpa tanggal', num(m.undated_count)),
-      )],
-    }));
-
-    const expiring = [...(sol.expiring || [])]
-      .sort((a, b) => dayKey(a.days_to_expiry) - dayKey(b.days_to_expiry));
-    body.push(card({
-      title: 'Segera kedaluwarsa',
-      hint: 'Diurutkan dari yang paling mendesak; dasar menunjukkan tanggal mana yang dipakai.',
-      sunk: true,
-      body: [table({
-        columns: [
-          { key: 'name', label: 'Bahan' },
-          { key: 'qty', label: 'Jumlah', num: true, render: (r) => num(r.qty) },
-          { key: 'unit', label: 'Satuan' },
-          { key: 'value_idr', label: 'Nilai', num: true, render: (r) => rupiah(r.value_idr) },
-          {
-            key: 'expires_on',
-            label: 'Kedaluwarsa',
-            render: (r) => (r.expires_on ? fmtDate(r.expires_on) : 'Tanpa tanggal'),
-          },
-          {
-            key: 'days_to_expiry',
-            label: 'Hari',
-            num: true,
-            render: (r) => (r.days_to_expiry === null || r.days_to_expiry === undefined
-              ? '—' : num(r.days_to_expiry)),
-          },
-          { key: 'basis', label: 'Dasar', render: (r) => basisBadge(r.basis) },
-        ],
-        rows: expiring,
-        empty: 'Tidak ada lot bertanggal pada analisis ini.',
-        compact: true,
-        caption: 'Lot yang akan kedaluwarsa menurut analisis stok',
-      })],
-    }));
-
-    body.push(card({
-      title: 'Di bawah stok minimum',
-      sunk: true,
-      body: [table({
-        columns: [
-          { key: 'name', label: 'Bahan' },
-          { key: 'qty', label: 'Stok', num: true, render: (r) => num(r.qty) },
-          { key: 'unit', label: 'Satuan' },
-          { key: 'min_stock', label: 'Minimum', num: true, render: (r) => num(r.min_stock) },
-          {
-            key: 'deficit',
-            label: 'Kekurangan',
-            num: true,
-            render: (r) => (Number(r.deficit) > 0 ? badge(num(r.deficit), 'err') : num(r.deficit)),
-          },
-        ],
-        rows: sol.low_stock || [],
-        empty: 'Semua bahan berada di atas stok minimum.',
-        compact: true,
-        caption: 'Bahan di bawah stok minimum',
-      })],
-    }));
-
-    const reorder = sol.reorder || [];
-    body.push(card({
-      title: 'Usulan penambahan stok',
-      hint: 'Kekurangan terhadap batas minimum, dinilai dengan harga yang Anda catat',
-      sunk: true,
-      body: [
-        table({
-          columns: [
-            { key: 'name', label: 'Bahan' },
-            { key: 'qty', label: 'Usulan', num: true, render: (r) => num(r.qty) },
-            { key: 'unit', label: 'Satuan' },
-            { key: 'min_stock', label: 'Minimum', num: true, render: (r) => num(r.min_stock) },
-            { key: 'estimated_cost_idr', label: 'Estimasi', num: true, render: (r) => rupiah(r.estimated_cost_idr) },
-          ],
-          rows: reorder,
-          empty: 'Tidak ada bahan di bawah batas minimum yang perlu ditambah.',
-          compact: true,
-          caption: 'Usulan penambahan stok beserta estimasi pada harga tercatat',
-        }),
-        h('p.muted.tiny.mt-3', {},
-          'Estimasi = kekurangan × harga satuan yang tercatat di profil ini. '
-          + 'Jika harga belum dicatat, estimasi tampil Rp 0 — bukan harga pasar.'),
-      ],
-    }));
-
-    const categories = (sol.by_category || []).map((c) => ({
-      label: c.category,
-      value: Number(c.value_idr) || 0,
-    }));
-    body.push(card({
-      title: 'Nilai stok per kategori',
-      sunk: true,
-      body: [hbarChart({
-        items: categories,
-        caption: 'Nilai stok per kategori menurut analisis',
-        format: rupiah,
-      })],
-    }));
-  } else if (env.status !== 'error' && env.status !== 'invalid') {
-    body.push(h('p.muted.tiny', {}, 'Mesin tidak menghasilkan solusi analisis.'));
-  }
-
-  return card({
-    title: 'Hasil analisis',
-    hint: 'Dihitung engine Rust dari catatan lot yang tersimpan.',
-    body,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// View
-// ---------------------------------------------------------------------------
 
 export function render() {
-  const profile = getProfile();
-
-  if (!profile) {
-    return h('div.stack', {},
-      pageHead({
-        eyebrow: 'OPTIMUS',
-        title: 'Inventori Pintar',
-        sub: 'Stok selalu melekat pada satu profil rumah tangga.',
-      }),
-      emptyState({
-        iconName: 'profile',
-        title: 'Belum ada profil rumah tangga',
-        text: 'Buat profil terlebih dahulu sebelum mencatat stok.',
-        action: h('a.btn.btn--primary', { href: '#/profile' }, 'Buka Profil'),
-      }),
+  if (requiresLogin()) {
+    return h('div.empty', {},
+      h('div.empty__title', {}, 'Sesi diperlukan'),
+      h('p.empty__text', {}, 'Masuk untuk membuka inventaris Anda.'),
     );
   }
 
-  const analyzeBtn = h('button.btn', {
-    type: 'button',
-    id: 'inv-analyze',
-    on: { click: runStockAnalysis },
-  }, icon('flask', { size: 15 }), ' Analisis stok');
-  analyzeBtn.disabled = analyzeBusy;
-  if (analyzeBusy) analyzeBtn.classList.add('is-loading');
+  page = h('section.page');
 
-  return h('div.stack', {},
-    pageHead({
-      eyebrow: profile.name,
-      title: 'Inventori Pintar',
-      sub: 'Catat setiap lot stok: jumlah, harga tercatat, tanggal beli dan — bila tahu — tanggal '
-        + 'kedaluwarsa. Aplikasi tidak pernah menebak tanggal yang tidak Anda isi.',
-      actions: [
-        h('button.btn.btn--primary', {
-          type: 'button',
-          id: 'inv-add',
-          on: { click: () => openLotModal(null) },
-        }, icon('plus', { size: 15 }), ' Tambah stok'),
-        analyzeBtn,
-      ],
-    }),
-    !session.storageOk
-      ? alert({
-        tone: 'err',
-        title: 'Penyimpanan lokal tidak tersedia',
-        body: session.storageError
-          || 'Perubahan stok hanya bertahan selama tab ini terbuka.',
-      })
-      : null,
-    statsCard(),
-    listCard(),
-    analyzeCard(),
+  const head = h('div.page-head', {},
+    h('div.page-head__text', {},
+      h('span.eyebrow', {}, 'Inventaris'),
+      h('h1', {}, 'Semua barang, satu tempat.'),
+      h('p.lede', {},
+        'Tulis nama dan deskripsi. Mesin Rust membaca tanggal, jumlah, dan lokasi; '
+        + 'AI membantu memahami bahasa sehari-hari tanpa mengarang data.'),
+    ),
+    h('div.page-head__actions', {},
+      h('button.btn.btn--primary', { type: 'button', on: { click: addItem } },
+        icon('plus', { size: 16 }), 'Tambah barang'),
+    ),
   );
+
+  statsHost = h('div.stat-grid', { 'aria-label': 'Ringkasan inventaris' });
+
+  searchInput = h('input.input', {
+    type: 'search',
+    placeholder: 'Cari barang…',
+    'aria-label': 'Cari barang',
+    autocomplete: 'off',
+    on: {
+      input: () => {
+        state.query = searchInput.value;
+        renderList();
+      },
+    },
+  });
+
+  chipsHost = h('div.chips', { 'aria-label': 'Filter inventaris' });
+
+  sortSelect = h('select.select', {
+    'aria-label': 'Urutkan barang',
+    on: {
+      change: () => {
+        state.sort = sortSelect.value;
+        renderList();
+      },
+    },
+  },
+    h('option', { value: 'recent' }, 'Terbaru'),
+    h('option', { value: 'expiry' }, 'Kedaluwarsa terdekat'),
+    h('option', { value: 'name' }, 'Nama A–Z'),
+  );
+
+  const toolbar = h('div.toolbar', {},
+    h('div.search', {}, icon('search', { size: 17 }), searchInput),
+    chipsHost,
+    sortSelect,
+  );
+
+  countLabel = h('p.small.muted', { style: { margin: '14px 2px 8px' } }, 'Memuat inventaris…');
+  listHost = h('div', { id: 'item-list' });
+
+  page.append(head, statsHost, toolbar, countLabel, listHost);
+  return page;
+}
+
+export function onMount() {
+  load();
 }
 
 export function cleanup() {
-  // `router.run()` calls `cleanup()` before every repaint, including the
-  // repaint triggered by a finished analysis. Reset the result only when the
-  // user really leaves the route; otherwise the analysis would vanish the
-  // moment it completed.
-  if (currentPath() !== route) {
-    analyzeEnvelope = null;
-    analyzeBusy = false;
-    selected.clear();
-    selCount = null;
-    bulkBtn = null;
-  }
-  if (openDialog) {
-    try { openDialog.close(); } catch { /* already gone */ }
-    openDialog = null;
-  }
+  page = null;
+  statsHost = null;
+  listHost = null;
+  chipsHost = null;
+  countLabel = null;
+  searchInput = null;
+  sortSelect = null;
 }

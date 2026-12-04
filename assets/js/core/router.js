@@ -17,10 +17,6 @@ export function route(path, definition) {
   routes.set(path.replace(/^#?\/?/, ''), definition);
 }
 
-export function currentRoute() {
-  return current;
-}
-
 function parse(hash) {
   const raw = (hash || '').replace(/^#/, '');
   const [pathPart, queryPart] = raw.split('?');
@@ -112,13 +108,4 @@ export function startRouter({ outlet: outletEl, notFound: notFoundFn }) {
 /** Re-runs the active route, used after a data change that alters the view. */
 export function refresh() {
   return run();
-}
-
-/** Builds a `#/path?a=b` href for anchors. */
-export function href(path, query = {}) {
-  const search = new URLSearchParams(
-    Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== ''),
-  ).toString();
-  const clean = String(path).replace(/^#?\/?/, '');
-  return `#/${clean}${search ? `?${search}` : ''}`;
 }

@@ -1,77 +1,57 @@
-//! OPTIMUS computational engine.
+//! OPTIMUS core engine.
 //!
-//! Pure Rust optimisation solvers exposed to JavaScript through `wasm-bindgen`.
-//! The `cargo test` suite runs natively against the same code the browser runs,
-//! so logic verification does not depend on a browser being available.
+//! Deterministic inventory logic shared by the Axum server and the browser
+//! WebAssembly module. AI may interpret language; this crate decides what is
+//! valid, what a date means, and whether an item is expired.
 
-pub mod household;
-pub mod solvers;
-pub mod types;
-pub mod util;
+pub mod date;
+pub mod inventory;
 
-/// Engine identity reported to the frontend.
-pub fn engine_info() -> types::EngineInfo {
-    types::EngineInfo {
-        name: "OPTIMUS Engine".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        schema: types::SCHEMA.to_string(),
-        solvers: vec![
-            "household_optimize".to_string(),
-            "household_analyze".to_string(),
-            "household_sensitivity".to_string(),
-            "linear_program".to_string(),
-        ],
+use inventory::extract::analyze_text;
+use inventory::types::{AnalyzeTextInput, StatusInput, StatusReport, TextAnalysis};
+
+/// Engine identity reported to the frontend and the server.
+#[derive(serde::Serialize)]
+pub struct EngineInfo {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub schema: &'static str,
+    pub solvers: [&'static str; 2],
+}
+
+pub fn engine_info() -> EngineInfo {
+    EngineInfo {
+        name: "OPTIMUS Core",
+        version: env!("CARGO_PKG_VERSION"),
+        schema: "optimus.inventory.v1",
+        solvers: ["inventory_extract", "inventory_status"],
     }
 }
 
+/// Deterministic date extraction, callable from tests and the server.
+pub fn extract_dates(input: &AnalyzeTextInput) -> TextAnalysis {
+    analyze_text(input)
+}
+
+/// Deterministic status, callable from tests and the server.
+pub fn item_status(input: &StatusInput) -> StatusReport {
+    inventory::evaluate(input)
+}
+
 // ---------------------------------------------------------------------------
-// JavaScript boundary
+// WebAssembly boundary
 // ---------------------------------------------------------------------------
-//
-// Everything below is compiled only for `wasm32`. Each entry point follows the
-// same pattern: deserialize the typed input, run the pure-Rust solver, and
-// serialize the typed envelope back. A deserialization failure never panics —
-// it produces the same envelope shape the UI already knows how to render, so a
-// malformed request surfaces as a validation error rather than a crash.
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_api {
-    use crate::household;
-    use crate::types::{EngineInfo, Severity, SolveEnvelope, SolveStatus, Violation, SCHEMA};
+    use super::{extract_dates, item_status};
+    use crate::inventory::types::{AnalyzeTextInput, StatusInput};
     use wasm_bindgen::prelude::*;
-
-    /// Builds an `Invalid` envelope used whenever the JS payload itself is
-    /// malformed, so the frontend can render it through the normal path.
-    fn malformed(solver: &'static str, err: impl std::fmt::Display) -> JsValue {
-        let mut env: SolveEnvelope<serde_json::Value> = SolveEnvelope::base(
-            solver,
-            crate::types::Sense::Maximize,
-            crate::types::AlgorithmInfo {
-                id: "none".into(),
-                name: "Tidak ada".into(),
-                description: "Solver tidak dijalankan karena payload masukan tidak valid.".into(),
-                complexity: "-".into(),
-                guarantees: "-".into(),
-            },
-        );
-        env.violations.push(Violation {
-            code: "MALFORMED_INPUT".into(),
-            field: String::new(),
-            message: format!("Payload masukan tidak dapat dibaca: {err}"),
-            severity: Severity::Error,
-        });
-        let env = env.finish(
-            SolveStatus::Invalid,
-            "Payload masukan tidak valid.",
-            "Engine menerima data yang tidak sesuai dengan skema. Periksa struktur input pada halaman Problem Builder lalu jalankan ulang.",
-        );
-        to_js(&env)
-    }
 
     fn to_js<T: serde::Serialize>(value: &T) -> JsValue {
         match serde_wasm_bindgen::to_value(value) {
             Ok(v) => v,
-            Err(e) => JsValue::from_str(&format!("Gagal mengserialisasi hasil engine: {e}")),
+            Err(e) => JsValue::from_str(&format!("Gagal menserialisasi hasil engine: {e}")),
         }
     }
 
@@ -79,8 +59,6 @@ mod wasm_api {
         serde_wasm_bindgen::from_value(value.clone()).map_err(|e| e.to_string())
     }
 
-    /// Installs a panic hook so a genuine engine bug shows its message in the
-    /// browser console instead of a bare `unreachable` trap.
     #[wasm_bindgen(start)]
     pub fn auto_init() {
         std::panic::set_hook(Box::new(|info| {
@@ -91,77 +69,73 @@ mod wasm_api {
             } else {
                 "panic tanpa pesan".to_string()
             };
-            log_error(&format!("[OPTIMUS engine panic] {msg}"));
+            let _ = js_sys::Reflect::set(
+                &js_sys::global(),
+                &JsValue::from_str("__optimusPanic"),
+                &JsValue::from_str(&format!("[OPTIMUS panic] {msg}")),
+            );
         }));
-    }
-
-    /// Writes to `console.error` using only `js_sys`, so no extra crate is
-    /// pulled into the WASM bundle.
-    fn log_error(msg: &str) {
-        use wasm_bindgen::JsCast;
-        let global = js_sys::global();
-        if let Ok(console) = js_sys::Reflect::get(&global, &JsValue::from_str("console")) {
-            if let Ok(func) = js_sys::Reflect::get(&console, &JsValue::from_str("error")) {
-                if let Ok(f) = func.dyn_into::<js_sys::Function>() {
-                    let _ = f.call1(&console, &JsValue::from_str(msg));
-                }
-            }
-        }
-        let _ = js_sys::Reflect::set(
-            &global,
-            &JsValue::from_str("__optimusPanic"),
-            &JsValue::from_str(msg),
-        );
     }
 
     #[wasm_bindgen]
     pub fn engine_info() -> JsValue {
-        let info: EngineInfo = crate::engine_info();
-        to_js(&info)
+        to_js(&crate::engine_info())
     }
 
     #[wasm_bindgen]
     pub fn engine_schema() -> String {
-        SCHEMA.to_string()
+        "optimus.inventory.v1".to_string()
     }
 
-    /// Runs the full household optimization pipeline.
+    /// Extracts dates from a draft description for the live preview.
     #[wasm_bindgen]
-    pub fn household_optimize(input: JsValue) -> JsValue {
-        match from_js::<household::types::HouseholdInput>(&input) {
-            Ok(v) => to_js(&household::optimize(&v)),
-            Err(e) => malformed("household_optimize", e),
+    pub fn inventory_extract(input: JsValue) -> JsValue {
+        match from_js::<AnalyzeTextInput>(&input) {
+            Ok(v) => to_js(&extract_dates(&v)),
+            Err(e) => JsValue::from_str(&format!("Masukan tidak valid: {e}")),
         }
     }
 
-    /// Inventory-only analysis: value, expiry priority, low stock.
+    /// Recomputes expiry status from an ISO date and today.
     #[wasm_bindgen]
-    pub fn household_analyze(input: JsValue) -> JsValue {
-        match from_js::<household::types::HouseholdInput>(&input) {
-            Ok(v) => to_js(&household::analyze(&v)),
-            Err(e) => malformed("household_analyze", e),
-        }
-    }
-
-    /// Budget sensitivity sweep: full re-solves at several budget levels.
-    #[wasm_bindgen]
-    pub fn household_sensitivity(input: JsValue) -> JsValue {
-        match from_js::<household::types::SensitivityInput>(&input) {
-            Ok(v) => to_js(&household::sensitivity(&v)),
-            Err(e) => malformed("household_sensitivity", e),
-        }
-    }
-
-    /// Generic linear program, exposed so the report can show the raw LP the
-    /// purchase optimizer solved.
-    #[wasm_bindgen]
-    pub fn solve_linear_program(input: JsValue) -> JsValue {
-        match from_js::<crate::solvers::lp::ResourceAllocationInput>(&input) {
-            Ok(v) => to_js(&crate::solvers::lp::solve(v)),
-            Err(e) => malformed("linear_program", e),
+    pub fn inventory_status(input: JsValue) -> JsValue {
+        match from_js::<StatusInput>(&input) {
+            Ok(v) => to_js(&item_status(&v)),
+            Err(e) => JsValue::from_str(&format!("Masukan tidak valid: {e}")),
         }
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm_api::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inventory::types::{AnalyzeTextInput, DateConfidence, ExpiryStatus, StatusInput};
+
+    #[test]
+    fn engine_identity_is_inventory_only() {
+        let info = engine_info();
+        assert_eq!(info.schema, "optimus.inventory.v1");
+        assert!(info.solvers.contains(&"inventory_extract"));
+    }
+
+    #[test]
+    fn public_wrappers_delegate_to_core() {
+        let extracted = extract_dates(&AnalyzeTextInput {
+            name: "Milk".into(),
+            description: "expires 2026-12-12".into(),
+            today: Some("2026-12-04".into()),
+        });
+        assert_eq!(extracted.dates[0].date, "2026-12-12");
+
+        let status = item_status(&StatusInput {
+            expiration_date: Some("2026-12-01".into()),
+            date_confidence: DateConfidence::Confirmed,
+            today: Some("2026-12-04".into()),
+            risk_days: None,
+        });
+        assert_eq!(status.status, ExpiryStatus::Expired);
+    }
+}

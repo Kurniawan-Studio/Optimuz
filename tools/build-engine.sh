@@ -29,12 +29,12 @@ fi
 
 echo "==> cargo build --target wasm32-unknown-unknown --$PROFILE"
 if [ "$PROFILE" = "release" ]; then
-  (cd "$ENGINE" && cargo build --target wasm32-unknown-unknown --release --locked 2>/dev/null \
-    || cargo build --target wasm32-unknown-unknown --release)
-  WASM="$ENGINE/target/wasm32-unknown-unknown/release/optimus_engine.wasm"
+  (cd "$ROOT" && cargo build -p optimus-engine --target wasm32-unknown-unknown --release --locked 2>/dev/null \
+    || cargo build -p optimus-engine --target wasm32-unknown-unknown --release)
+  WASM="$ROOT/target/wasm32-unknown-unknown/release/optimus_engine.wasm"
 else
-  (cd "$ENGINE" && cargo build --target wasm32-unknown-unknown)
-  WASM="$ENGINE/target/wasm32-unknown-unknown/debug/optimus_engine.wasm"
+  (cd "$ROOT" && cargo build -p optimus-engine --target wasm32-unknown-unknown)
+  WASM="$ROOT/target/wasm32-unknown-unknown/debug/optimus_engine.wasm"
 fi
 
 [ -f "$WASM" ] || { echo "WASM tidak dihasilkan: $WASM" >&2; exit 1; }

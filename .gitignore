@@ -1,4 +1,5 @@
 # Rust
+target/
 engine/target/
 **/*.rs.bk
 
@@ -15,3 +16,7 @@ Thumbs.db
 
 # Local scratch
 *.log
+
+# Local inventory data (dev fallback)
+data/
+.env
