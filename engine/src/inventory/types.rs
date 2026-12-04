@@ -74,13 +74,30 @@ pub struct ExtractedMetadata {
     pub warnings: Vec<String>,
 }
 
+/// How precisely a date was written. A month-only date is deliberately kept
+/// unconfirmed because the exact day is unknown.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DatePrecision {
+    Day,
+    Month,
+}
+
+impl Default for DatePrecision {
+    fn default() -> Self {
+        DatePrecision::Day
+    }
+}
+
 /// One date found by the deterministic extractor.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct DetectedDate {
     pub date: String,
     pub kind: DateKind,
     pub confidence: DateConfidence,
     pub context: String,
+    #[serde(default)]
+    pub precision: DatePrecision,
 }
 
 /// Input for the extractor exposed to the browser.
@@ -94,15 +111,22 @@ pub struct AnalyzeTextInput {
     pub today: Option<String>,
 }
 
-/// Result of deterministic date extraction. The server also uses this to
-/// validate dates returned by an AI provider.
-#[derive(Serialize, Clone, Debug)]
+/// Result of deterministic date extraction.
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TextAnalysis {
     pub name: String,
     pub description: String,
     pub today: String,
     pub dates: Vec<DetectedDate>,
     pub warnings: Vec<String>,
+}
+
+/// Complete preview returned to the browser: the raw date analysis and the
+/// normalized metadata that will be stored.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ItemPreview {
+    pub analysis: TextAnalysis,
+    pub metadata: ExtractedMetadata,
 }
 
 /// Input for status calculation.

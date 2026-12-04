@@ -1,10 +1,8 @@
-mod ai;
 mod auth;
 mod config;
 mod error;
 mod store;
 
-use ai::AiService;
 use auth::{AuthService, User};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -17,7 +15,7 @@ use error::ApiError;
 use optimus_engine::inventory::types::{
     AnalyzeTextInput, InventoryItem, ItemWrite, StatusReport,
 };
-use optimus_engine::inventory::{analyze_text, normalize_metadata, status_for};
+use optimus_engine::inventory::{analyze_item, status_for};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -32,7 +30,6 @@ use tracing_subscriber::EnvFilter;
 struct AppState {
     cfg: Config,
     auth: AuthService,
-    ai: AiService,
     store: Store,
 }
 
@@ -95,10 +92,11 @@ fn hydrate(mut item: InventoryItem, cfg: &Config) -> InventoryItem {
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
-struct AiPublic {
-    provider: &'static str,
-    configured: bool,
-    model: Option<String>,
+struct EnginePublic {
+    name: &'static str,
+    version: &'static str,
+    runtime: &'static str,
+    mode: &'static str,
 }
 
 #[derive(Serialize)]
@@ -112,7 +110,7 @@ struct ConfigPublic {
     schema: &'static str,
     storage: &'static str,
     auth: AuthPublic,
-    ai: AiPublic,
+    engine: EnginePublic,
     risk_days: u32,
 }
 
@@ -124,10 +122,11 @@ async fn config_handler(State(state): State<AppState>) -> Json<ConfigPublic> {
         auth: AuthPublic {
             mode: state.auth.mode(),
         },
-        ai: AiPublic {
-            provider: state.ai.provider_label(),
-            configured: state.ai.configured(),
-            model: state.ai.model_label(),
+        engine: EnginePublic {
+            name: "OPTIMUS Core",
+            version: env!("CARGO_PKG_VERSION"),
+            runtime: "rust",
+            mode: "deterministic",
         },
         risk_days: state.cfg.risk_days,
     })
@@ -138,7 +137,8 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
         "ok": true,
         "storage": state.store.label(),
         "auth": state.auth.mode(),
-        "ai": state.ai.provider_label(),
+        "engine": "rust",
+        "mode": "deterministic",
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }
@@ -253,10 +253,11 @@ async fn create_item(
     let (name, description) = normalize_text(&body.name, &body.description)?;
     let today = today_iso();
 
-    let outcome = state.ai.analyze(&name, &description, &today).await?;
-    let analysis_provider = outcome.provider.clone();
-    let analysis_model = outcome.model.clone();
-    let metadata = normalize_metadata(outcome.metadata, Some(&today));
+    let metadata = analyze_item(&AnalyzeTextInput {
+        name: name.clone(),
+        description: description.clone(),
+        today: Some(today.clone()),
+    });
     let now = now_iso();
     let item = InventoryItem {
         id: uuid::Uuid::new_v4().to_string(),
@@ -274,7 +275,7 @@ async fn create_item(
     let saved = hydrate(saved, &state.cfg);
     Ok((StatusCode::CREATED, Json(json!({
         "item": saved,
-        "analysis": { "provider": analysis_provider, "model": analysis_model }
+        "analysis": { "engine": "rust", "deterministic": true }
     }))))
 }
 
@@ -289,8 +290,11 @@ async fn update_item(
     let existing = state.store.get(&user, token.as_deref(), &id).await?;
 
     let today = today_iso();
-    let outcome = state.ai.analyze(&name, &description, &today).await?;
-    let metadata = normalize_metadata(outcome.metadata, Some(&today));
+    let metadata = analyze_item(&AnalyzeTextInput {
+        name: name.clone(),
+        description: description.clone(),
+        today: Some(today.clone()),
+    });
 
     let updated = InventoryItem {
         name,
@@ -329,16 +333,17 @@ struct PreviewBody {
     today: Option<String>,
 }
 
-/// Deterministic preview for the browser UI. This deliberately does not call
-/// the AI provider; it is the Rust engine's second opinion and keeps the
-/// typing experience instant and free.
+/// Deterministic preview for the browser UI: dates plus normalized metadata.
 async fn preview_dates(Json(body): Json<PreviewBody>) -> Result<Json<Value>, ApiError> {
-    let analysis = analyze_text(&AnalyzeTextInput {
+    let preview = optimus_engine::preview_item(&AnalyzeTextInput {
         name: body.name,
         description: body.description,
         today: body.today,
     });
-    Ok(Json(json!({ "analysis": analysis })))
+    Ok(Json(json!({
+        "analysis": preview.analysis,
+        "metadata": preview.metadata,
+    })))
 }
 
 // ---------------------------------------------------------------------------
@@ -405,7 +410,7 @@ async fn main() {
     tracing::info!(
         storage = store.label(),
         auth = if cfg.supabase.is_some() { "supabase" } else { "local" },
-        ai = cfg.ai.provider.label(),
+        engine = "rust",
         root = %cfg.root.display(),
         "OPTIMUS server starting"
     );
@@ -414,15 +419,8 @@ async fn main() {
             "Mode penyimpanan FILE aktif (pengembangan). Aktifkan Supabase untuk produksi."
         );
     }
-    if cfg.ai.provider == config::AiProviderKind::Local {
-        tracing::warn!(
-            "AI_PROVIDER=local: ekstraksi memakai aturan Rust deterministik, bukan model AI."
-        );
-    }
-
     let state = AppState {
         auth: AuthService::new(&cfg),
-        ai: AiService::new(&cfg.ai),
         store,
         cfg: cfg.clone(),
     };
@@ -481,19 +479,11 @@ mod tests {
             root,
             data_dir: data,
             store: config::StoreKind::File,
-            ai: config::AiConfig {
-                provider: config::AiProviderKind::Local,
-                api_key: None,
-                base_url: "http://localhost".into(),
-                model: "test".into(),
-                timeout_secs: 5,
-            },
             supabase: None,
             risk_days: 7,
         };
         AppState {
             auth: AuthService::new(&cfg),
-            ai: AiService::new(&cfg.ai),
             store: Store::from_config(&cfg).unwrap(),
             cfg,
         }
@@ -592,6 +582,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preview_returns_metadata_from_rust() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let app = build_router(test_state(root, tmp.path().to_path_buf()));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/preview")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"Susu UHT","description":"2 liter, kedaluwarsa 12 Desember 2026, di kulkas"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_eq!(body["metadata"]["quantity"], 2.0);
+        assert_eq!(body["metadata"]["unit"], "liter");
+        assert_eq!(body["metadata"]["category"], "Makanan");
+        assert_eq!(body["metadata"]["storage_location"], "Kulkas");
+        assert_eq!(body["metadata"]["expiration_date"], "2026-12-12");
+        assert_eq!(body["analysis"]["dates"][0]["precision"], "day");
+    }
+
+    #[tokio::test]
+    async fn ambiguous_date_stays_unconfirmed_over_http() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let app = build_router(test_state(root, tmp.path().to_path_buf()));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/items")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"Galaxy A55","description":"Ponsel bekas, 12/12/2027"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = body_json(response).await;
+        assert!(body["item"]["expiration_date"].is_null());
+        assert_eq!(body["item"]["status"]["status"], "unconfirmed");
+        assert_eq!(body["item"]["extracted_metadata"]["date_confidence"], "unconfirmed");
+    }
+
+    #[tokio::test]
+    async fn public_config_has_no_ai_surface() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let app = build_router(test_state(root, tmp.path().to_path_buf()));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/config")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_eq!(body["engine"]["mode"], "deterministic");
+        assert_eq!(body["engine"]["runtime"], "rust");
+        assert!(body.get("ai").is_none());
+    }
+
+    #[tokio::test]
     async fn never_serves_repository_secrets() {
         let tmp = tempfile::tempdir().unwrap();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -612,7 +679,7 @@ mod tests {
         )
         .unwrap();
         assert!(env_body.contains("<!DOCTYPE html>"));
-        assert!(!env_body.contains("AI_API_KEY="));
+        assert!(!env_body.contains("SUPABASE_ANON_KEY="));
 
         let sql = app
             .clone()
@@ -643,7 +710,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_empty_name_without_calling_ai() {
+    async fn rejects_empty_name() {
         let tmp = tempfile::tempdir().unwrap();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         let app = build_router(test_state(root, tmp.path().to_path_buf()));

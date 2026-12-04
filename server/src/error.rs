@@ -31,9 +31,7 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", message)
     }
 
-    pub fn ai(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_GATEWAY, "ai_unavailable", message)
-    }
+
 
     pub fn upstream(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "upstream_error", message)

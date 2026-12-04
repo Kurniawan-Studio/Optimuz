@@ -10,9 +10,8 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { modal, notify } from '../ui/overlay.js';
 import { api } from '../core/api.js';
-import { app } from '../core/app.js';
-import { extractLocally } from '../core/wasm.js';
-import { formatDate } from '../core/format.js';
+import { previewLocally } from '../core/wasm.js';
+import { formatDate, formatQuantity } from '../core/format.js';
 
 const KIND_LABEL = {
   expiration: 'Kedaluwarsa',
@@ -67,9 +66,9 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
       return;
     }
     try {
-      const analysis = extractLocally(name, description);
+      const { analysis, metadata } = previewLocally(name, description);
       const dates = Array.isArray(analysis.dates) ? analysis.dates : [];
-      const warnings = Array.isArray(analysis.warnings) ? analysis.warnings : [];
+      const warnings = [...(analysis.warnings || []), ...(metadata.warnings || [])];
       const body = h('div.preview__body');
       if (!dates.length) {
         body.appendChild(h('span.badge', { dataset: { tone: 'muted' } }, 'Belum ada tanggal terbaca'));
@@ -83,9 +82,20 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
           }, `${label}: ${formatDate(date.date)}`),
         );
       }
+      const details = [];
+      if (metadata.category) details.push(metadata.category);
+      if (metadata.quantity !== null && metadata.quantity !== undefined) {
+        details.push(formatQuantity(metadata.quantity, metadata.unit));
+      }
+      if (metadata.storage_location) details.push(metadata.storage_location);
+      if (metadata.condition) details.push(metadata.condition);
+      const detailLine = details.length
+        ? h('div.preview__meta', {}, ...details.map((item) => h('span.chip-mini', {}, item)))
+        : null;
       preview.replaceChildren(...[
         h('div.preview__title', {}, 'Pratinjau mesin Rust'),
         body,
+        detailLine,
         warnings.length ? h('p.preview__empty', {}, warnings[0]) : null,
       ].filter(Boolean));
     } catch {
@@ -104,7 +114,7 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
   function setBusy(next) {
     busy = next;
     saveButton.disabled = next;
-    saveButton.textContent = next ? 'Menganalisis…' : 'Analisis & simpan';
+    saveButton.textContent = next ? 'Memproses…' : (editing ? 'Analisis ulang & simpan' : 'Analisis & simpan');
   }
 
   async function submit(event) {
@@ -163,15 +173,14 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
       descInput,
       h('p.field__hint', {},
         'Sertakan tanggal, jumlah, lokasi, atau nomor seri bila ada. '
-        + 'AI tidak akan mengarang tanggal yang tidak Anda tulis.'),
+        + 'Mesin Rust tidak akan mengarang tanggal yang tidak Anda tulis.'),
     ),
     preview,
     h('div.form__note', {},
       icon('spark', { size: 16 }),
       h('span', {},
-        app.config && app.config.ai && app.config.ai.provider === 'local'
-          ? 'Mode lokal: ekstraksi memakai aturan Rust deterministik, bukan model AI.'
-          : 'AI membaca deskripsi di server. Kunci API tidak pernah dikirim ke peramban.'),
+        'Analisis 100% Rust deterministik. Tidak ada API key, model eksternal, '
+        + 'atau data yang dikirim keluar server.'),
     ),
     errorLine,
   );

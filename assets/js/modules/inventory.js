@@ -383,7 +383,7 @@ function renderList() {
       h('div.empty__title', {}, hasItems ? 'Tidak ada barang yang cocok' : 'Inventaris masih kosong'),
       h('p.empty__text', {}, hasItems
         ? 'Ubah kata pencarian atau pilih filter lain.'
-        : 'Tambahkan barang pertama. AI akan membaca deskripsi dan menyusun detailnya untuk Anda.'),
+        : 'Tambahkan barang pertama. Mesin Rust membaca deskripsi dan menyusun detailnya untuk Anda.'),
       hasItems
         ? h('button.btn', {
             type: 'button',
@@ -455,8 +455,8 @@ export function render() {
       h('span.eyebrow', {}, 'Inventaris'),
       h('h1', {}, 'Semua barang, satu tempat.'),
       h('p.lede', {},
-        'Tulis nama dan deskripsi. Mesin Rust membaca tanggal, jumlah, dan lokasi; '
-        + 'AI membantu memahami bahasa sehari-hari tanpa mengarang data.'),
+        'Tulis nama dan deskripsi. Mesin Rust deterministik membaca tanggal, jumlah, '
+        + 'kategori, dan lokasi tanpa mengarang data.'),
     ),
     h('div.page-head__actions', {},
       h('button.btn.btn--primary', { type: 'button', on: { click: addItem } },

@@ -70,6 +70,12 @@ async function main() {
 
     const extract = (name, description, today = '2026-12-04') =>
       mod.inventory_extract({ name, description, today });
+    const preview = (name, description, today = '2026-12-04') =>
+      mod.inventory_preview({ name, description, today });
+    const attribute = (metadata, key) => {
+      const value = metadata.attributes;
+      return value instanceof Map ? value.get(key) : value[key];
+    };
     const status = (expiration_date, date_confidence = 'confirmed', today = '2026-12-04') =>
       mod.inventory_status({ expiration_date, date_confidence, today, risk_days: null });
 
@@ -77,6 +83,7 @@ async function main() {
     const info = mod.engine_info();
     is(info.schema, 'optimus.inventory.v1', 'skema inventaris');
     ok(Array.isArray(info.solvers) && info.solvers.includes('inventory_extract'), 'mengekspor inventory_extract');
+    ok(Array.isArray(info.solvers) && info.solvers.includes('inventory_preview'), 'mengekspor inventory_preview');
     is(mod.engine_schema(), 'optimus.inventory.v1', 'engine_schema()');
 
     section('Ekstraksi tanggal');
@@ -100,6 +107,38 @@ async function main() {
     is(out.dates[0].kind, 'unknown', 'tanggal tanpa konteks ditandai tidak jelas');
     is(out.dates[0].confidence, 'unconfirmed', 'tanggal tidak jelas tidak dikonfirmasi');
     ok(out.warnings.length > 0, 'memberi peringatan untuk tanggal ambigu');
+
+    section('Metadata deterministik');
+    out = preview('Susu UHT', '2 liter, kedaluwarsa 12 Desember 2026, simpan di kulkas');
+    is(out.metadata.quantity, 2, 'jumlah');
+    is(out.metadata.unit, 'liter', 'satuan');
+    is(out.metadata.category, 'Makanan', 'kategori');
+    is(out.metadata.storage_location, 'Kulkas', 'lokasi');
+    is(out.metadata.expiration_date, '2026-12-12', 'tanggal kedaluwarsa');
+    is(out.metadata.date_confidence, 'confirmed', 'tanggal pasti');
+
+    out = preview('Kabel HDMI', '2 meter, warna hitam, kondisi mulus, garansi 12 Desember 2028, di laci ruang kerja');
+    is(out.metadata.category, 'Elektronik', 'kategori elektronik');
+    is(out.metadata.storage_location, 'Ruang kerja', 'lokasi kerja');
+    is(out.metadata.condition, 'Mulus', 'kondisi');
+    is(out.metadata.warranty_until, '2028-12-12', 'garansi');
+    is(attribute(out.metadata, 'Warna'), 'Hitam', 'atribut warna');
+    is(out.metadata.expiration_date ?? null, null, 'garansi bukan kedaluwarsa');
+
+    out = preview('Beras', 'dua puluh kg, simpan di gudang');
+    is(out.metadata.quantity, 20, 'angka kata');
+    is(out.metadata.unit, 'kg', 'satuan berat');
+    is(out.metadata.storage_location, 'Gudang', 'lokasi gudang');
+
+    out = preview('Susu', 'kedaluwarsa Desember 2026');
+    is(out.metadata.expiration_date ?? null, null, 'bulan saja tidak dipakai');
+    is(out.metadata.date_confidence, 'unconfirmed', 'bulan saja belum pasti');
+    ok(out.metadata.ambiguous_dates.includes('2026-12-31'), 'tanggal perkiraan disimpan');
+
+    out = preview('Tisu', '2 pak di lemari');
+    is(out.metadata.expiration_date ?? null, null, 'tanpa tanggal');
+    is(out.metadata.quantity, 2, 'jumlah tanpa tanggal');
+    is(out.metadata.warnings.length, 0, 'tanpa tanggal bukan masalah');
 
     section('Status kedaluwarsa');
     is(status('2026-12-01').status, 'expired', 'kemarin = kedaluwarsa');

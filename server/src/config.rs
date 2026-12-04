@@ -1,39 +1,6 @@
 use std::env;
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AiProviderKind {
-    OpenAi,
-    Local,
-}
-
-impl AiProviderKind {
-    pub fn label(&self) -> &'static str {
-        match self {
-            AiProviderKind::OpenAi => "openai",
-            AiProviderKind::Local => "local",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct AiConfig {
-    pub provider: AiProviderKind,
-    pub api_key: Option<String>,
-    pub base_url: String,
-    pub model: String,
-    pub timeout_secs: u64,
-}
-
-impl AiConfig {
-    pub fn configured(&self) -> bool {
-        match self.provider {
-            AiProviderKind::OpenAi => self.api_key.as_ref().is_some_and(|k| !k.trim().is_empty()),
-            AiProviderKind::Local => true,
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct SupabaseConfig {
     pub url: String,
@@ -52,7 +19,6 @@ pub struct Config {
     pub root: PathBuf,
     pub data_dir: PathBuf,
     pub store: StoreKind,
-    pub ai: AiConfig,
     pub supabase: Option<SupabaseConfig>,
     pub risk_days: u32,
 }
@@ -93,25 +59,6 @@ impl Config {
             }
         };
 
-        let provider_raw = env_non_empty("AI_PROVIDER").unwrap_or_else(|| "auto".into());
-        let api_key = env_non_empty("AI_API_KEY");
-        let provider = match provider_raw.as_str() {
-            "local" | "rules" => AiProviderKind::Local,
-            "openai" | "compatible" => AiProviderKind::OpenAi,
-            "auto" => {
-                if api_key.is_some() {
-                    AiProviderKind::OpenAi
-                } else {
-                    AiProviderKind::Local
-                }
-            }
-            other => return Err(format!("AI_PROVIDER tidak dikenal: {other}")),
-        };
-
-        if provider == AiProviderKind::OpenAi && api_key.is_none() {
-            return Err("AI_PROVIDER=openai tetapi AI_API_KEY kosong.".into());
-        }
-
         let root = env_non_empty("OPTIMUS_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
@@ -134,16 +81,6 @@ impl Config {
             root,
             data_dir,
             store,
-            ai: AiConfig {
-                provider,
-                api_key,
-                base_url: env_non_empty("AI_BASE_URL")
-                    .unwrap_or_else(|| "https://api.openai.com/v1".into()),
-                model: env_non_empty("AI_MODEL").unwrap_or_else(|| "gpt-4.1-mini".into()),
-                timeout_secs: env_non_empty("AI_TIMEOUT_SECS")
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(30),
-            },
             supabase,
             risk_days,
         })

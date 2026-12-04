@@ -41,6 +41,16 @@ export function inventory_extract(input) {
 }
 
 /**
+ * Extracts dates and metadata for the live draft preview.
+ * @param {any} input
+ * @returns {any}
+ */
+export function inventory_preview(input) {
+    const ret = wasm.inventory_preview(input);
+    return ret;
+}
+
+/**
  * Recomputes expiry status from an ISO date and today.
  * @param {any} input
  * @returns {any}
@@ -185,6 +195,10 @@ function __wbg_get_imports() {
             const ret = new Date(arg0);
             return ret;
         },
+        __wbg_new_7075786089b89c5e: function() {
+            const ret = new Map();
+            return ret;
+        },
         __wbg_new_cd4348290afae586: function() {
             const ret = new Object();
             return ret;
@@ -200,6 +214,10 @@ function __wbg_get_imports() {
             const ret = Reflect.set(arg0, arg1, arg2);
             return ret;
         }, arguments); },
+        __wbg_set_8282f7e0d2d01336: function(arg0, arg1, arg2) {
+            const ret = arg0.set(arg1, arg2);
+            return ret;
+        },
         __wbg_set_d2d33b52458e984a: function(arg0, arg1, arg2) {
             arg0[arg1 >>> 0] = arg2;
         },

@@ -3,7 +3,7 @@
  * End-to-end browser suite for the OPTIMUS inventory app.
  *
  * Starts the real Rust server with a temporary file store, drives headless
- * Chrome, and checks add/list/search/filter/edit/delete, AI-free deterministic
+ * Chrome, and checks add/list/search/filter/edit/delete, deterministic Rust
  * extraction, honest date handling, API validation, responsive layout and the
  * security boundary around server files.
  *
@@ -113,7 +113,6 @@ async function startServer() {
       OPTIMUS_ROOT: ROOT,
       OPTIMUS_DATA_DIR: dataDir,
       OPTIMUS_STORE: 'file',
-      AI_PROVIDER: 'local',
       RUST_LOG: 'error',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -281,7 +280,7 @@ test('tidak mengekspos berkas server atau kunci rahasia', async () => {
   const env = await fetch(`${BASE}/.env.example`);
   const envText = await env.text();
   includes(env.headers.get('content-type') || '', 'text/html', '.env.example tidak disajikan sebagai berkas');
-  ok(!envText.includes('AI_API_KEY='), 'kunci AI tidak bocor lewat .env.example');
+  ok(!envText.includes('SUPABASE_ANON_KEY='), 'kunci Supabase tidak bocor lewat .env.example');
 
   const sql = await fetch(`${BASE}/server/supabase/schema.sql`);
   const sqlText = await sql.text();
@@ -289,7 +288,7 @@ test('tidak mengekspos berkas server atau kunci rahasia', async () => {
 
   const main = await fetch(`${BASE}/assets/js/main.js`).then((response) => response.text());
   ok(!main.includes('service_role'), 'tidak ada service-role di bundel peramban');
-  ok(!main.includes('AI_API_KEY'), 'tidak ada nama variabel kunci AI di bundel peramban');
+  ok(!main.includes('SUPABASE_ANON_KEY'), 'tidak ada nama kunci Supabase di bundel peramban');
 });
 
 test('rute tidak dikenal kembali ke inventaris', async ({ page }) => {
@@ -326,6 +325,9 @@ test('pratinjau mesin Rust menampilkan tanggal yang ditulis', async ({ page }) =
   const preview = await page.$eval('.preview', (node) => node.textContent);
   includes(preview, shortDate(expiry), 'tanggal pratinjau');
   includes(preview, 'Kedaluwarsa', 'jenis tanggal');
+  includes(preview, '2 liter', 'jumlah pratinjau');
+  includes(preview, 'Makanan', 'kategori pratinjau');
+  includes(preview, 'Kulkas', 'lokasi pratinjau');
   await closeModal(page);
 });
 
@@ -338,6 +340,7 @@ test('menyimpan barang dengan metadata hasil analisis', async ({ page }) => {
   is(item.extracted_metadata.quantity, 2, 'jumlah');
   is(item.extracted_metadata.unit, 'liter', 'satuan');
   is(item.extracted_metadata.storage_location, 'Kulkas', 'lokasi');
+  is(item.extracted_metadata.category, 'Makanan', 'kategori');
   is(item.status.status, 'ok', 'status aman');
 });
 
@@ -361,6 +364,18 @@ test('tanggal tanpa konteks tidak dipakai sebagai kedaluwarsa', async ({ page })
   await openItem(page, 'Samsung Galaxy A55');
   const detail = await page.$eval('.detail', (node) => node.textContent);
   includes(detail, 'Tanggal perlu dikonfirmasi', 'detail memperingatkan tanggal ambigu');
+});
+
+test('tanggal hanya bulan dan tahun tidak dianggap pasti', async ({ page }) => {
+  await addItem(page, 'Susu Bubuk', 'kedaluwarsa Desember 2026, 1 kg di pantry');
+  const item = (await api('/api/items')).body.items[0];
+  is(item.expiration_date, null, 'tanggal bulanan tidak dipakai');
+  is(item.status.status, 'unconfirmed', 'status belum dikonfirmasi');
+  ok(item.extracted_metadata.ambiguous_dates.includes('2026-12-31'), 'tanggal perkiraan disimpan');
+  await openItem(page, 'Susu Bubuk');
+  const detail = await page.$eval('.detail', (node) => node.textContent);
+  includes(detail, 'Belum dikonfirmasi', 'detail jujur soal presisi');
+  includes(detail, 'bulan dan tahun', 'catatan presisi tampil');
 });
 
 test('deskripsi asli dipertahankan', async ({ page }) => {
@@ -533,8 +548,9 @@ test('konfigurasi publik tidak memuat rahasia', async () => {
   const config = await api('/api/config');
   is(config.status, 200, 'config tersedia');
   is(config.body.schema, 'optimus.inventory.v1', 'skema');
-  is(config.body.ai.provider, 'local', 'provider pengujian');
-  ok(!('api_key' in config.body.ai), 'tidak ada api_key');
+  is(config.body.engine.mode, 'deterministic', 'mode mesin');
+  is(config.body.engine.runtime, 'rust', 'runtime mesin');
+  ok(!('ai' in config.body), 'tidak ada konfigurasi AI');
   ok(!('service_role' in config.body), 'tidak ada service role');
 });
 

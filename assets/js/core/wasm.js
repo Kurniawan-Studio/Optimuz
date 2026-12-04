@@ -7,7 +7,7 @@
  */
 
 const MODULE_URL = '../../wasm/optimus_engine.js';
-const REQUIRED = ['inventory_extract', 'inventory_status', 'engine_info', 'engine_schema'];
+const REQUIRED = ['inventory_extract', 'inventory_preview', 'inventory_status', 'engine_info', 'engine_schema'];
 
 let mod = null;
 let state = 'idle';
@@ -73,10 +73,10 @@ export function requireEngine() {
   return mod;
 }
 
-/** Runs deterministic extraction in the browser for the live preview. */
-export function extractLocally(name, description) {
+/** Runs the full deterministic analysis in the browser for the live preview. */
+export function previewLocally(name, description) {
   const engine = requireEngine();
-  return engine.inventory_extract({
+  return engine.inventory_preview({
     name,
     description,
     today: null,

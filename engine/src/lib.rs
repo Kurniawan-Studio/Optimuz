@@ -1,14 +1,17 @@
 //! OPTIMUS core engine.
 //!
 //! Deterministic inventory logic shared by the Axum server and the browser
-//! WebAssembly module. AI may interpret language; this crate decides what is
-//! valid, what a date means, and whether an item is expired.
+//! WebAssembly module. Every piece of metadata is derived from the user's own
+//! words by this crate: no model, network call, or API key is involved.
 
 pub mod date;
 pub mod inventory;
+pub mod text;
 
 use inventory::extract::analyze_text;
-use inventory::types::{AnalyzeTextInput, StatusInput, StatusReport, TextAnalysis};
+use inventory::types::{
+    AnalyzeTextInput, ItemPreview, StatusInput, StatusReport, TextAnalysis,
+};
 
 /// Engine identity reported to the frontend and the server.
 #[derive(serde::Serialize)]
@@ -16,7 +19,7 @@ pub struct EngineInfo {
     pub name: &'static str,
     pub version: &'static str,
     pub schema: &'static str,
-    pub solvers: [&'static str; 2],
+    pub solvers: [&'static str; 3],
 }
 
 pub fn engine_info() -> EngineInfo {
@@ -24,7 +27,7 @@ pub fn engine_info() -> EngineInfo {
         name: "OPTIMUS Core",
         version: env!("CARGO_PKG_VERSION"),
         schema: "optimus.inventory.v1",
-        solvers: ["inventory_extract", "inventory_status"],
+        solvers: ["inventory_extract", "inventory_status", "inventory_preview"],
     }
 }
 
@@ -38,13 +41,20 @@ pub fn item_status(input: &StatusInput) -> StatusReport {
     inventory::evaluate(input)
 }
 
+/// Full deterministic analysis: dates plus normalized metadata.
+pub fn preview_item(input: &AnalyzeTextInput) -> ItemPreview {
+    let analysis = analyze_text(input);
+    let metadata = inventory::normalize::local_metadata(input, &analysis);
+    ItemPreview { analysis, metadata }
+}
+
 // ---------------------------------------------------------------------------
 // WebAssembly boundary
 // ---------------------------------------------------------------------------
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_api {
-    use super::{extract_dates, item_status};
+    use super::{extract_dates, item_status, preview_item};
     use crate::inventory::types::{AnalyzeTextInput, StatusInput};
     use wasm_bindgen::prelude::*;
 
@@ -96,6 +106,15 @@ mod wasm_api {
         }
     }
 
+    /// Extracts dates and metadata for the live draft preview.
+    #[wasm_bindgen]
+    pub fn inventory_preview(input: JsValue) -> JsValue {
+        match from_js::<AnalyzeTextInput>(&input) {
+            Ok(v) => to_js(&preview_item(&v)),
+            Err(e) => JsValue::from_str(&format!("Masukan tidak valid: {e}")),
+        }
+    }
+
     /// Recomputes expiry status from an ISO date and today.
     #[wasm_bindgen]
     pub fn inventory_status(input: JsValue) -> JsValue {
@@ -119,6 +138,7 @@ mod tests {
         let info = engine_info();
         assert_eq!(info.schema, "optimus.inventory.v1");
         assert!(info.solvers.contains(&"inventory_extract"));
+        assert!(info.solvers.contains(&"inventory_preview"));
     }
 
     #[test]
@@ -137,5 +157,14 @@ mod tests {
             risk_days: None,
         });
         assert_eq!(status.status, ExpiryStatus::Expired);
+
+        let preview = preview_item(&AnalyzeTextInput {
+            name: "Susu".into(),
+            description: "2 liter, kedaluwarsa 12 Desember 2026, di kulkas".into(),
+            today: Some("2026-12-04".into()),
+        });
+        assert_eq!(preview.metadata.expiration_date.as_deref(), Some("2026-12-12"));
+        assert_eq!(preview.metadata.quantity, Some(2.0));
+        assert_eq!(preview.analysis.dates[0].date, "2026-12-12");
     }
 }

@@ -1,31 +1,55 @@
 # OPTIMUS
 
-Inventaris universal yang dibantu AI: tulis nama dan deskripsi barang, lalu
-sistem menyusun detailnya dan memantau tanggal kedaluwarsa. Satu tempat untuk
-makanan, obat, alat rumah tangga, elektronik, perlengkapan kantor, barang
-pribadi, dan stok usaha.
+Inventaris universal yang **100% dianalisis oleh Rust**. Tulis nama dan deskripsi
+barang, lalu mesin deterministik menyusun tanggal, jumlah, satuan, kategori,
+lokasi penyimpanan, kondisi, dan atribut lain. Tidak ada API key, tidak ada
+model eksternal, dan tidak ada data yang dikirim ke pihak ketiga.
 
-Prinsip utamanya sederhana: **AI boleh memahami bahasa, tetapi Rust yang
-memutuskan**. Tanggal, status kedaluwarsa, validasi, dan aturan integritas
-dihitung secara deterministik. AI tidak pernah diberi kesempatan mengarang
-tanggal yang tidak tertulis di deskripsi.
+Satu tempat untuk makanan, obat, alat rumah tangga, elektronik, perlengkapan
+kantor, barang pribadi, dokumen, dan stok usaha.
+
+Prinsipnya sederhana: **setiap keputusan harus bisa dijelaskan**. Jika teks
+tidak menyebut tanggal, tidak ada tanggal yang dibuat. Jika tanggal ada tetapi
+artinya tidak jelas, tanggal itu ditandai *belum dikonfirmasi*, bukan ditebak.
 
 ---
 
 ## Apa yang bisa dilakukan
 
 - **Tambah barang** hanya dengan nama + deskripsi.
-- **Analisis otomatis** untuk tanggal kedaluwarsa, tanggal beli, garansi,
-  jumlah, satuan, kategori, lokasi penyimpanan, kondisi, dan atribut tambahan.
+- **Analisis deterministik** untuk tanggal kedaluwarsa, tanggal beli, garansi,
+  jumlah, satuan, kategori, lokasi, kondisi, warna, bahan, model, nomor seri,
+  kapasitas, daya, dosis, dan varian.
 - **Barang tanpa tanggal tetap valid** — tidak ada tanggal yang dipaksakan.
-- **Tanggal ambigu ditandai**, bukan ditebak. Tanggal yang tidak jelas artinya
-  disimpan sebagai "belum dikonfirmasi" dan tidak dipakai sebagai kedaluwarsa.
+- **Tanggal ambigu ditandai**, termasuk tanggal tanpa konteks dan tanggal yang
+  hanya menyebut bulan/tahun.
+- **Rentang tanggal** seperti `12–15 Desember 2026` memakai tanggal akhir dengan
+  catatan eksplisit.
+- **Angka kata Indonesia**: `dua puluh kg`, `satu setengah liter`, `setengah
+  kilogram`.
 - **Daftar, cari, filter, urutkan, ubah, dan hapus** barang.
 - **Status kedaluwarsa**: kedaluwarsa, segera, aman, tanpa tanggal, atau belum
   dikonfirmasi.
-- **Detail transparan**: metadata terstruktur, peringatan analisis, dan
-  deskripsi asli yang tidak diubah.
+- **Deteksi konflik**: kedaluwarsa sebelum tanggal beli, garansi sebelum
+  pembelian, garansi sudah berakhir, atau tahun yang tidak masuk akal.
 - **Auth + penyimpanan Supabase** dengan RLS; kunci rahasia hanya di server.
+
+---
+
+## Kenapa tanpa AI
+
+Model bahasa berguna untuk memahami kalimat, tetapi berisiko untuk data
+inventaris: tanggal bisa berubah, garansi bisa menjadi kedaluwarsa, dan angka
+bisa hilang. OPTIMUS memilih jalur yang dapat diaudit:
+
+1. Teks dipecah menjadi token dan klausa.
+2. Leksikon domain mencocokkan kata sebagai kata utuh, bukan substring.
+3. Setiap tanggal dicocokkan dengan petunjuk terdekat di klausa yang sama.
+4. Nilai yang tidak didukung teks tidak pernah masuk ke database.
+5. Semua peringatan disimpan bersama barang agar pengguna bisa memeriksa.
+
+Konsekuensinya: tidak perlu API key, tidak ada biaya per permintaan, tidak ada
+rate limit, dan hasilnya sama di server maupun di browser.
 
 ---
 
@@ -37,42 +61,49 @@ Peramban (HTML/CSS/JS tanpa framework)
    ▼
 Server Rust (Axum)
    ├── /api/items        validasi + CRUD
-   ├── /api/preview      ekstraksi deterministik untuk pratinjau
+   ├── /api/preview      analisis deterministik untuk pratinjau
    ├── /api/auth/*       proxy login/signup/refresh Supabase
    └── /api/config       status publik (tanpa rahasia)
         │
-        ├── optimus-engine (Rust)
+        ├── optimus-engine (Rust, native + WebAssembly)
+        │     ├── text.rs        token, klausa, angka kata
         │     ├── date.rs        aritmetika ISO-8601
-        │     ├── extract.rs     ekstraksi tanggal dari teks
-        │     ├── normalize.rs   validasi + normalisasi metadata
+        │     ├── lexicon.rs     kategori, unit, lokasi, kondisi, atribut
+        │     ├── extract.rs     tanggal absolut/relatif/rentang + konteks
+        │     ├── normalize.rs   metadata, kuantitas, integritas
         │     └── status.rs      status kedaluwarsa deterministik
-        │
-        ├── AI provider (opsional, server-side)
-        │     └── OpenAI-compatible chat completions
         │
         └── Supabase / file store
               └── RLS: auth.uid() = user_id
 ```
 
 Modul Rust yang sama dikompilasi ke WebAssembly untuk pratinjau instan saat
-pengguna mengetik. Analisis final tetap dilakukan di server sebelum data
-disimpan.
+pengguna mengetik. Analisis final dijalankan ulang di server sebelum data
+disimpan, sehingga klien tidak bisa menyelundupkan metadata.
 
 ### Yang dimiliki Rust
 
 | Tanggung jawab | Modul |
 | --- | --- |
+| Tokenisasi, klausa, angka kata Indonesia | `engine/src/text.rs` |
 | Parsing dan aritmetika tanggal | `engine/src/date.rs` |
-| Ekstraksi tanggal + konteks | `engine/src/inventory/extract.rs` |
-| Validasi tanggal/normalisasi metadata | `engine/src/inventory/normalize.rs` |
+| Leksikon kategori/unit/lokasi/kondisi/atribut | `engine/src/inventory/lexicon.rs` |
+| Ekstraksi tanggal absolut, relatif, dan rentang | `engine/src/inventory/extract.rs` |
+| Kuantitas, metadata, integritas, normalisasi | `engine/src/inventory/normalize.rs` |
 | Status kedaluwarsa | `engine/src/inventory/status.rs` |
 | Validasi body dan kepemilikan data | `server/src/main.rs`, `server/src/store.rs` |
-| Pemeriksaan hasil AI | `server/src/ai.rs` |
 
-AI hanya mengusulkan metadata. Server mencocokkan setiap tanggal dengan teks
-asli. Tanggal yang tidak muncul di deskripsi dibuang, tanggal garansi tidak
-boleh berubah menjadi kedaluwarsa, dan tanggal tanpa konteks ditandai belum
-dikonfirmasi.
+Contoh keputusan:
+
+| Deskripsi | Hasil |
+| --- | --- |
+| `2 liter, kedaluwarsa 12 Desember 2026, di kulkas` | 2 liter · Makanan · Kulkas · 2026-12-12 |
+| `dua puluh kg, simpan di gudang` | 20 kg · Gudang |
+| `garansi sampai 12/12/2028` | Garansi 2028-12-12, bukan kedaluwarsa |
+| `12/12/2027` tanpa konteks | Belum dikonfirmasi |
+| `kedaluwarsa Desember 2026` | Belum dikonfirmasi (hari tidak diketahui) |
+| `best before 12–15 Desember 2026` | 2026-12-15 + catatan rentang |
+| `Susu di kulkas` | Tanpa tanggal, tanpa peringatan palsu |
 
 ---
 
@@ -95,11 +126,10 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cp .env.example .env
 ```
 
-Mode pengembangan tanpa Supabase dan tanpa AI tetap berjalan:
+Mode pengembangan tanpa Supabase:
 
 ```env
 OPTIMUS_STORE=file
-AI_PROVIDER=local
 ```
 
 Mode produksi:
@@ -108,17 +138,17 @@ Mode produksi:
 OPTIMUS_STORE=supabase
 SUPABASE_URL=https://xxxx.supabase.co
 SUPABASE_ANON_KEY=...
-AI_PROVIDER=openai
-AI_API_KEY=...
-AI_MODEL=gpt-4.1-mini
 ```
 
-Jalankan `server/supabase/schema.sql` sekali di SQL Editor Supabase. Skrip itu
-membuat tabel `inventory_items`, indeks, grant, dan kebijakan RLS.
+Jalankan `server/supabase/schema.sql` sekali di SQL Editor Supabase, atau:
+
+```bash
+node tools/supabase-setup.mjs --env .env.local
+```
 
 > **Kunci service-role tidak diperlukan.** Server memakai anon key ditambah
 > token akses pengguna. RLS adalah batas keamanan sebenarnya. Jangan pernah
-> menaruh service-role atau kunci AI di frontend.
+> menaruh service-role key di frontend.
 
 ### 3. Build dan jalankan
 
@@ -144,16 +174,10 @@ sumber server, dan SQL tidak dapat diunduh lewat HTTP.
 | `OPTIMUS_STORE` | `auto` | `auto`, `file`, atau `supabase` |
 | `SUPABASE_URL` | – | URL proyek Supabase |
 | `SUPABASE_ANON_KEY` | – | Anon key (bukan service-role) |
-| `AI_PROVIDER` | `auto` | `auto`, `openai`, atau `local` |
-| `AI_API_KEY` | – | Kunci provider AI; hanya dibaca server |
-| `AI_BASE_URL` | `https://api.openai.com/v1` | Endpoint OpenAI-compatible |
-| `AI_MODEL` | `gpt-4.1-mini` | Nama model |
-| `AI_TIMEOUT_SECS` | `30` | Batas waktu permintaan AI |
 | `OPTIMUS_RISK_DAYS` | `7` | Jendela "segera kedaluwarsa" |
 
-`auto` memakai Supabase bila kedua nilai Supabase tersedia, dan memakai AI bila
-`AI_API_KEY` ada. Tanpa kunci, ekstraksi deterministik Rust tetap bekerja dan
-UI memberi tahu bahwa mode AI tidak aktif.
+`auto` memakai Supabase bila kedua nilai Supabase tersedia. Tidak ada variabel
+AI, model, atau API key.
 
 ---
 
@@ -171,19 +195,19 @@ UI memberi tahu bahwa mode AI tidak aktif.
 | `POST` | `/api/items` | Analisis + simpan barang |
 | `PATCH` | `/api/items/{id}` | Analisis ulang + perbarui |
 | `DELETE` | `/api/items/{id}` | Hapus barang |
-| `POST` | `/api/preview` | Ekstraksi deterministik untuk pratinjau |
+| `POST` | `/api/preview` | Analisis deterministik untuk pratinjau |
 
 ---
 
 ## Deploy
 
-Produksi memerlukan server Rust (bukan hanya hosting statis) karena API, AI,
-dan Supabase diakses dari server.
+Produksi memerlukan server Rust (bukan hanya hosting statis) karena API dan
+Supabase diakses dari server.
 
 **Render (paling cepat):**
 
 1. Import repo ini di Render → **New → Blueprint**, pilih `render.yaml`.
-2. Isi secret di dashboard: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AI_API_KEY`.
+2. Isi secret di dashboard: `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
 3. Deploy. Health check otomatis memakai `/api/health`.
 
 **Docker / Railway / VPS:**
@@ -206,15 +230,14 @@ node tools/supabase-setup.mjs --env .env.local
 
 Skrip menerapkan `server/supabase/schema.sql` lewat Management API, lalu
 memeriksa tabel, RLS, empat kebijakan, dan akses anon. Personal access token
-hanya dipakai skrip ini; server produksi tidak membutuhkannya. Service-role key
-tidak pernah diperlukan.
+hanya dipakai skrip ini; server produksi tidak membutuhkannya.
 
 ---
 
 ## Pengujian
 
 ```bash
-# Logika Rust (engine + server + pemeriksaan hasil AI)
+# Logika Rust (engine + server)
 cargo test --workspace
 
 # Artefak WebAssembly yang benar-benar dikirim ke peramban
@@ -226,11 +249,12 @@ node tools/ui-test.mjs
 
 Status verifikasi saat ini:
 
-- `cargo test --workspace`: **30 tes lulus** (20 engine, 10 server).
-- `node tools/engine-selftest.mjs`: **22 pemeriksaan lulus**.
-- `node tools/ui-test.mjs`: **67 pemeriksaan lulus** dalam 25 skenario.
+- `cargo test --workspace`: **56 tes lulus** (50 engine, 6 server).
+- `node tools/engine-selftest.mjs`: **44 pemeriksaan lulus**.
+- `node tools/ui-test.mjs`: **77 pemeriksaan lulus** dalam 26 skenario.
 - Uji browser mencakup 360px dan 1440px, pencarian, filter, ubah, hapus,
-  persistensi, XSS, validasi API, dan batas keamanan berkas server.
+  persistensi, XSS, validasi API, tanggal ambigu, bulan-tahun, dan batas
+  keamanan berkas server.
 
 ---
 
@@ -239,10 +263,16 @@ Status verifikasi saat ini:
 ```
 engine/              Mesin deterministik Rust → WASM
   src/date.rs
+  src/text.rs
   src/inventory/
-server/              Server Axum + AI + Supabase
-  src/ai.rs
+    extract.rs
+    lexicon.rs
+    normalize.rs
+    status.rs
+    types.rs
+server/              Server Axum + Supabase
   src/auth.rs
+  src/config.rs
   src/store.rs
   supabase/schema.sql
 assets/
@@ -264,12 +294,14 @@ render.yaml
 
 ## Batasan yang jujur
 
-- Integrasi AI eksternal dan Supabase **belum diverifikasi dengan kredensial
-  nyata**. Kode jalur tersebut lengkap dan tervalidasi secara lokal, tetapi
-  harus dicoba dengan kunci proyek Anda sebelum dipakai produksi.
-- Ekstraksi deterministik mendukung format tanggal umum (ISO, `dd/mm/yyyy`,
-  nama bulan Indonesia/Inggris, dan ekspresi relatif sederhana). Format yang
-  tidak dikenali akan dibiarkan ambigu, bukan ditebak.
+- Integrasi Supabase **belum diverifikasi dengan kredensial nyata**. Kode jalur
+  tersebut lengkap dan tervalidasi secara lokal, tetapi harus dicoba dengan
+  proyek Supabase Anda sebelum produksi.
+- Ekstraksi deterministik bekerja dari leksikon dan pola yang eksplisit. Format
+  tanggal atau istilah yang sangat tidak umum akan dibiarkan ambigu, bukan
+  ditebak. Leksikon bisa diperluas di `engine/src/inventory/lexicon.rs`.
+- Tanggal relatif memakai perkiraan 30 hari per bulan dan 365 hari per tahun;
+  perkiraan tersebut selalu diberi catatan.
 - Mode `file` hanya untuk pengembangan; gunakan Supabase untuk multi-pengguna
   dan produksi.
 - Server belum menangani unggah gambar, barcode, atau notifikasi push.

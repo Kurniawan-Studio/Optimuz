@@ -1,5 +1,6 @@
 # Render blueprint. Import the repository once, then fill the secret values in
 # the dashboard (they are marked `sync: false` so they never live in git).
+# Analysis runs in the Rust engine; no AI key or model configuration exists.
 services:
   - type: web
     name: optimus
@@ -11,17 +12,9 @@ services:
         value: /app
       - key: OPTIMUS_STORE
         value: supabase
-      - key: AI_PROVIDER
-        value: openai
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY
         sync: false
-      - key: AI_API_KEY
-        sync: false
-      - key: AI_MODEL
-        value: gpt-4.1-mini
-      - key: AI_BASE_URL
-        value: https://api.openai.com/v1
       - key: OPTIMUS_RISK_DAYS
         value: "7"

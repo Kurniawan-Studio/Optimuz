@@ -1,7 +1,7 @@
 /**
  * Thin client for the OPTIMUS server API.
  *
- * The browser never talks to Supabase or an AI provider directly: it sends the
+ * The browser never talks to Supabase directly: it sends the
  * signed-in user's access token to our Rust server, which validates everything
  * and owns the secrets.
  */

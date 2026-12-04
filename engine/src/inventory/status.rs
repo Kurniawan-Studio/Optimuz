@@ -1,4 +1,4 @@
-//! Deterministic expiry status. The browser and the AI never decide whether
+//! Deterministic expiry status. Neither the browser nor the UI decides whether
 //! something is expired; this module does, from an ISO date and today's date.
 
 use super::types::{DateConfidence, ExpiryStatus, StatusInput, StatusReport};
