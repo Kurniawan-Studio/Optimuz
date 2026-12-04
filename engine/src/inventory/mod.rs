@@ -4,6 +4,7 @@
 pub mod extract;
 pub mod lexicon;
 pub mod normalize;
+pub mod quantity;
 pub mod status;
 pub mod types;
 

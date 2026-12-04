@@ -331,6 +331,33 @@ test('pratinjau mesin Rust menampilkan tanggal yang ditulis', async ({ page }) =
   await closeModal(page);
 });
 
+test('pratinjau mesin memahami jumlah di nama dan desimal', async ({ page }) => {
+  await addButton(page);
+  await fillItem(page, 'Beras 5 kg', 'di gudang, kedaluwarsa tidak disebutkan');
+  await page.waitForFunction(() => document.querySelector('.preview')?.textContent.includes('Gudang'), { timeout: 5000 });
+  let preview = await page.$eval('.preview', (node) => node.textContent);
+  includes(preview, '5 kg', 'jumlah dari nama');
+  includes(preview, 'Gudang', 'lokasi dari deskripsi');
+  await closeModal(page);
+
+  await addButton(page);
+  await fillItem(page, 'Susu', '2,5 liter di kulkas');
+  await page.waitForFunction(() => document.querySelector('.preview')?.textContent.includes('2,5 liter'), { timeout: 5000 });
+  preview = await page.$eval('.preview', (node) => node.textContent);
+  includes(preview, '2,5 liter', 'desimal Indonesia');
+  await closeModal(page);
+
+  await addButton(page);
+  await fillItem(page, 'Tas Ransel', 'warna hitam, 2 pcs');
+  await page.waitForFunction(() => document.querySelector('.preview')?.textContent.includes('2 pcs'), { timeout: 5000 });
+  preview = await page.$eval('.preview', (node) => node.textContent);
+  includes(preview, 'Pakaian & Aksesori', 'kategori dari nama barang');
+  // The location chip would read `Tas` if the product name were mistaken for
+  // a storage place; the name itself is never rendered in the preview.
+  ok(!preview.includes('Tas') && !preview.includes('Ransel'), 'nama barang tidak jadi lokasi simpan');
+  await closeModal(page);
+});
+
 test('menyimpan barang dengan metadata hasil analisis', async ({ page }) => {
   const expiry = isoOffset(30);
   await addItem(page, 'Susu UHT', `2 liter, kedaluwarsa ${longDate(expiry)}, simpan di kulkas`);

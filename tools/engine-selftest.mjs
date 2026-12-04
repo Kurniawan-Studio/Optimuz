@@ -140,6 +140,106 @@ async function main() {
     is(out.metadata.quantity, 2, 'jumlah tanpa tanggal');
     is(out.metadata.warnings.length, 0, 'tanpa tanggal bukan masalah');
 
+    section('Audit: jumlah, satuan, dan batas kejujuran');
+
+    out = preview('Susu', '2,5 liter di kulkas');
+    is(out.metadata.quantity, 2.5, 'desimal Indonesia');
+    is(out.metadata.unit, 'liter', 'satuan desimal');
+
+    out = preview('Sirup', '500ml di kulkas');
+    is(out.metadata.quantity, 500, 'satuan rapat 500ml');
+    is(out.metadata.unit, 'ml', 'satuan rapat ml');
+
+    out = preview('Gula', '1/2 kg di pantry');
+    is(out.metadata.quantity, 0.5, 'pecahan 1/2');
+    is(out.metadata.unit, 'kg', 'pecahan satuan kg');
+
+    out = preview('Susu', '0 botol di kulkas');
+    is(out.metadata.quantity, 0, 'stok nol tetap terbaca');
+    is(out.metadata.warnings.length, 0, 'stok nol bukan masalah');
+
+    out = preview('Kotak', 'kotak 20x30 cm');
+    is(out.metadata.quantity ?? null, null, 'dimensi bukan jumlah stok');
+    is(attribute(out.metadata, 'Ukuran'), '20 x 30 cm', 'dimensi dinormalkan');
+
+    out = preview('Beras', '2000 gram di gudang');
+    is(out.metadata.quantity, 2000, '2000 gram bukan tahun');
+    is(out.metadata.unit, 'g', 'gram disatukan');
+
+    section('Audit: tanggal relatif dan rentang');
+
+    out = extract('Susu', 'dibeli 2 minggu lalu');
+    is(out.dates.length, 1, 'durasi tidak jadi dua tanggal');
+    is(out.dates[0].date, '2026-11-20', '2 minggu lalu dari today');
+    is(out.dates[0].kind, 'purchase', 'durasi memakai sinyalnya');
+
+    out = extract('Susu', 'dibeli dua minggu kemarin');
+    is(out.dates.length, 1, 'angka kata kemarin tanpa duplikat');
+    is(out.dates[0].date, '2026-11-20', 'dua minggu kemarin');
+
+    out = extract('Susu', 'kedaluwarsa besok lusa');
+    is(out.dates.length, 1, 'besok lusa jadi satu tanggal');
+    is(out.dates[0].date, '2026-12-06', 'besok lusa = +2 hari');
+
+    out = extract('Susu', 'kedaluwarsa kemarin lusa');
+    is(out.dates.length, 1, 'kemarin lusa jadi satu tanggal');
+    is(out.dates[0].date, '2026-12-02', 'kemarin lusa = -2 hari');
+
+    out = extract('Susu', 'best before 12 – 15 Desember 2026');
+    is(out.dates.length, 1, 'rentang jadi satu tanggal');
+    is(out.dates[0].date, '2026-12-15', 'rentang memakai tanggal akhir');
+
+    out = extract('Susu', 'kedaluwarsa 1,5 hari lagi');
+    is(out.dates.length, 0, 'fraksi hari tidak dibulatkan jadi tanggal');
+
+    out = extract('Susu', 'kedaluwarsa 32/12/2026');
+    is(out.dates.length, 0, 'tanggal mustahil tidak dipotong jadi valid');
+
+    section('Audit: arti tanggal dan isolasi klausa');
+
+    out = extract('Kabel', 'dibeli 12 Desember 2026, garansi 12 Desember 2026');
+    is(out.dates.length, 2, 'hari yang sama bisa beli sekaligus garansi');
+    ok(out.dates.some((d) => d.kind === 'purchase'), 'sisi pembelian terbaca');
+    ok(out.dates.some((d) => d.kind === 'warranty'), 'sisi garansi terbaca');
+
+    out = extract('Susu', 'kedaluwarsa 20 Desember 2026, kemasan lain 10 Desember 2026');
+    is(out.dates.find((d) => d.date === '2026-12-20').kind, 'expiration', 'sinyal di klausa sendiri');
+    is(out.dates.find((d) => d.date === '2026-12-10').kind, 'unknown', 'klausa lain tidak ikut terbaca');
+    is(out.dates.find((d) => d.date === '2026-12-10').confidence, 'unconfirmed', 'arti belum pasti');
+    ok(out.warnings.some((w) => w.includes('belum jelas')), 'peringatan arti belum pasti');
+
+    out = extract('Susu', 'dibeli 1 Maret 2025. 12 Desember 2027');
+    is(out.dates.find((d) => d.date === '2027-12-12').kind, 'unknown', 'batas kalimat tidak dilangkahi');
+
+    section('Audit: kategori, lokasi, kondisi');
+
+    out = preview('Sarung tangan kerja', '');
+    is(out.metadata.category, 'Pakaian & Aksesori', 'sarung tangan bukan kendaraan');
+
+    out = preview('Minyak kayu putih', '');
+    is(out.metadata.category, 'Obat & Kesehatan', 'minyak kayu putih = obat');
+
+    out = preview('Tas Ransel', 'warna hitam, 2 pcs');
+    is(out.metadata.storage_location ?? null, null, 'nama barang bukan lokasi simpan');
+    is(out.metadata.quantity, 2, 'jumlah dari nama tetap terbaca');
+    is(attribute(out.metadata, 'Warna'), 'Hitam', 'warna dari deskripsi');
+
+    out = preview('Susu UHT Cokelat', '2 liter di kulkas');
+    is(out.metadata.category, 'Makanan', 'nama produk tetap makanan');
+    is(attribute(out.metadata, 'Warna') ?? null, null, 'rasa bukan warna');
+
+    out = preview('Besi', 'anti karat, tidak bocor');
+    is(out.metadata.condition ?? null, null, 'klaim anti/tidak tidak jadi kondisi');
+
+    out = preview('Besi', 'berkarat, bodi penyok');
+    is(out.metadata.condition, 'Berkarat', 'kondisi kerusakan terbaca');
+
+    out = preview('Kabel', 'segel sudah dibuka');
+    is(out.metadata.condition, 'Sudah dibuka', 'segel yang sudah dibuka = terbuka');
+
+    out = preview('Obat', 'di kamar tidur, bukan di kulkas');
+    is(out.metadata.storage_location, 'Kamar tidur', 'lokasi positif terbaca');
+
     section('Status kedaluwarsa');
     is(status('2026-12-01').status, 'expired', 'kemarin = kedaluwarsa');
     is(status('2026-12-04').status, 'expiring', 'hari ini = segera');

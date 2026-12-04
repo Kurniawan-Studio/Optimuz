@@ -24,10 +24,14 @@ export function formatDateLong(value) {
   return `${Number(match[3])} ${MONTHS_LONG[month]} ${match[1]}`;
 }
 
-/** Formats a quantity without inventing decimals. */
+/**
+ * Formats a quantity without inventing decimals. The engine keeps at most
+ * three decimal places, so the UI shows exactly what the engine stored and
+ * never rounds `1,25` into `1,3`.
+ */
 export function formatQuantity(value, unit) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return '';
-  const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(Number(value));
+  const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(Number(value));
   return unit ? `${number} ${unit}` : number;
 }
 

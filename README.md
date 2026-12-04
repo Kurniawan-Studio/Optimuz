@@ -249,12 +249,12 @@ node tools/ui-test.mjs
 
 Status verifikasi saat ini:
 
-- `cargo test --workspace`: **56 tes lulus** (50 engine, 6 server).
-- `node tools/engine-selftest.mjs`: **44 pemeriksaan lulus**.
-- `node tools/ui-test.mjs`: **77 pemeriksaan lulus** dalam 26 skenario.
+- `cargo test --workspace`: **112 tes lulus** (106 engine, 6 server).
+- `node tools/engine-selftest.mjs`: **88 pemeriksaan lulus**.
+- `node tools/ui-test.mjs`: **82 pemeriksaan lulus** dalam 27 skenario.
 - Uji browser mencakup 360px dan 1440px, pencarian, filter, ubah, hapus,
-  persistensi, XSS, validasi API, tanggal ambigu, bulan-tahun, dan batas
-  keamanan berkas server.
+  persistensi, XSS, validasi API, tanggal ambigu, bulan-tahun, jumlah rapat
+  dan desimal, serta batas keamanan berkas server.
 
 ---
 

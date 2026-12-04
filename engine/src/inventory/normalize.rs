@@ -9,16 +9,14 @@ use super::extract::{
     ambiguous_dates, earliest_purchase, first_expiration, latest_warranty,
 };
 use super::lexicon::{
-    attributes, canonical_unit, category, condition, is_time_unit, package_pattern,
-    storage_location,
+    attributes, category, condition, package_pattern, storage_location,
 };
+use super::quantity::find_quantity;
 use super::types::{
     AnalyzeTextInput, DateConfidence, ExtractedMetadata, TextAnalysis,
 };
 use crate::date::{parse_date, resolve_today};
-use crate::text::{
-    format_number, month_number, parse_number, parse_number_words, tokenize,
-};
+use crate::text::format_number;
 
 fn clean_opt(value: Option<String>, max: usize) -> Option<String> {
     value
@@ -44,101 +42,6 @@ fn push_warning(warnings: &mut Vec<String>, message: impl Into<String>) {
     if !warnings.iter().any(|existing| existing == &message) {
         warnings.push(message);
     }
-}
-
-// ---------------------------------------------------------------------------
-// Quantity
-// ---------------------------------------------------------------------------
-
-fn is_date_fragment(text: &str, token: &crate::text::Token<'_>) -> bool {
-    let bytes = text.as_bytes();
-    let previous = token.start.checked_sub(1).and_then(|index| bytes.get(index));
-    let next = bytes.get(token.end);
-    let date_separator = |byte: Option<&u8>| {
-        matches!(byte, Some(b'/') | Some(b'-') | Some(b'.'))
-    };
-    if date_separator(previous) || date_separator(next) {
-        return true;
-    }
-    // A standalone four-digit year is not a quantity.
-    if token.raw.len() == 4 {
-        if let Some(value) = parse_number(token.raw) {
-            if (1900.0..=2200.0).contains(&value) && value.fract() == 0.0 {
-                return true;
-            }
-        }
-    }
-    // `12 Desember` is a date, not twelve pieces.
-    if let Some(next_token) = tokenize(text)
-        .into_iter()
-        .find(|candidate| candidate.start == token.end)
-    {
-        if month_number(next_token.raw).is_some() {
-            return true;
-        }
-    }
-    false
-}
-
-fn quantity_before(tokens: &[crate::text::Token<'_>], unit_index: usize) -> Option<f64> {
-    if unit_index == 0 {
-        return None;
-    }
-    // Try the longest number-word phrase first: `satu setengah` must beat the
-    // bare `setengah` reading.
-    for take in (1..=3).rev() {
-        if unit_index < take {
-            continue;
-        }
-        let slice = &tokens[unit_index - take..unit_index];
-        let words: Vec<&str> = slice.iter().map(|token| token.raw).collect();
-        if let Some(value) = parse_number_words(&words) {
-            if (0.0..=1_000_000.0).contains(&value) {
-                return Some(value);
-            }
-        }
-    }
-    let previous = &tokens[unit_index - 1];
-    parse_number(previous.raw).filter(|value| (0.0..=1_000_000.0).contains(value))
-}
-
-fn find_quantity(text: &str) -> (Option<f64>, Option<String>) {
-    let tokens = tokenize(text);
-    for (index, token) in tokens.iter().enumerate() {
-        let Some(unit) = canonical_unit(token.raw) else { continue };
-        if is_time_unit(token.raw) {
-            continue;
-        }
-        let Some(value) = quantity_before(&tokens, index) else { continue };
-        let source = tokens.get(index.saturating_sub(1));
-        if let Some(source) = source {
-            if is_date_fragment(text, source) {
-                continue;
-            }
-        }
-        if value == 0.0 {
-            // "0 pcs" is a valid but useless quantity; keep it only when the
-            // text explicitly says zero and does not look like a range.
-            if !text.to_lowercase().contains("nol") {
-                continue;
-            }
-        }
-        return (Some(value), Some(unit.to_string()));
-    }
-
-    // `isi 10` without a unit is still a useful count. Do not invent a unit.
-    for (index, token) in tokens.iter().enumerate() {
-        if token.lower == "isi" || token.lower == "berisi" || token.lower == "jumlah" {
-            if let Some(next) = tokens.get(index + 1) {
-                if let Some(value) = parse_number(next.raw) {
-                    if value > 0.0 && value <= 1_000_000.0 {
-                        return (Some(value), None);
-                    }
-                }
-            }
-        }
-    }
-    (None, None)
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +78,14 @@ fn check_date_order(metadata: &mut ExtractedMetadata, today: &str) {
             );
         }
     }
+    if let (Some(purchase), Some(today)) = (purchase, today_day) {
+        if purchase > today {
+            push_warning(
+                &mut metadata.warnings,
+                "Tanggal pembelian berada di masa depan; periksa kembali.",
+            );
+        }
+    }
     if let (Some(expiration), Some(today)) = (expiration, today_day) {
         if expiration > today + 365 * 50 {
             push_warning(
@@ -197,9 +108,15 @@ pub fn local_metadata(input: &AnalyzeTextInput, analysis: &TextAnalysis) -> Extr
     let purchase_date = earliest_purchase(analysis).map(|date| date.date.clone());
     let warranty_until = latest_warranty(analysis).map(|date| date.date.clone());
     let ambiguous = ambiguous_dates(analysis);
-    let (quantity, unit) = find_quantity(&input.description);
+    // The name is part of the user's own words too: `Laptop bekas` or
+    // `Beras 5 kg` must not lose its condition or quantity just because the
+    // details were typed in the name field.
+    let source = super::extract::combined_text(&input.name, &input.description);
+    let quantity_result = find_quantity(&source);
+    let (quantity, unit) = (quantity_result.value, quantity_result.unit);
 
     let mut warnings = analysis.warnings.clone();
+    warnings.extend(quantity_result.warnings);
     if expiration_date.is_some() && !ambiguous.is_empty() {
         push_warning(
             &mut warnings,
@@ -207,8 +124,11 @@ pub fn local_metadata(input: &AnalyzeTextInput, analysis: &TextAnalysis) -> Extr
         );
     }
 
+    // Attributes come from the description only: a product name such as
+    // `Susu UHT Cokelat` or `Minyak Kayu Putih` would otherwise turn a flavour
+    // or an ingredient into a colour or material.
     let mut extra = attributes(&input.description);
-    if let Some(package) = package_pattern(&input.description) {
+    if let Some(package) = package_pattern(&source) {
         extra.insert("Kemasan".into(), package);
     }
 
@@ -225,19 +145,20 @@ pub fn local_metadata(input: &AnalyzeTextInput, analysis: &TextAnalysis) -> Extr
         quantity,
         unit,
         category: category(&input.name, &input.description),
+        // A product name like `Tas Ransel` is the item itself, not where it is
+        // stored. Only the description states a storage location.
         storage_location: storage_location(&input.description),
         purchase_date,
         expiration_date,
         warranty_until,
-        condition: condition(&input.description),
+        condition: condition(&source),
         attributes: extra,
         date_confidence,
         ambiguous_dates: ambiguous,
         warnings: Vec::new(),
     };
 
-    check_date_order(&mut metadata, &today);
-    warnings.extend(metadata.warnings);
+    // Integrity checks run inside `normalize_metadata`, exactly once.
     metadata.warnings = warnings;
     normalize_metadata(metadata, Some(&today))
 }
@@ -465,4 +386,73 @@ mod tests {
         assert_eq!(meta.quantity, None);
         assert_eq!(meta.unit, None);
     }
+    #[test]
+    fn quantity_and_condition_can_live_in_the_name() {
+        let meta = analyze("Beras 5 kg", "di gudang");
+        assert_eq!(meta.quantity, Some(5.0));
+        assert_eq!(meta.unit.as_deref(), Some("kg"));
+        assert_eq!(meta.storage_location.as_deref(), Some("Gudang"));
+
+        let meta = analyze("Laptop Bekas", "warna hitam, garansi 12 Desember 2027");
+        assert_eq!(meta.condition.as_deref(), Some("Bekas"));
+        assert_eq!(meta.attributes.get("Warna").map(String::as_str), Some("Hitam"));
+        assert_eq!(meta.warranty_until.as_deref(), Some("2027-12-12"));
+    }
+
+    #[test]
+    fn decimal_and_compact_quantities_work_end_to_end() {
+        let meta = analyze("Susu", "2,5 liter, kedaluwarsa 12 Desember 2026");
+        assert_eq!(meta.quantity, Some(2.5));
+        assert_eq!(meta.unit.as_deref(), Some("liter"));
+
+        let meta = analyze("Sirup", "500ml di kulkas");
+        assert_eq!(meta.quantity, Some(500.0));
+        assert_eq!(meta.unit.as_deref(), Some("ml"));
+
+        let meta = analyze("Gula", "1/2 kg di pantry");
+        assert_eq!(meta.quantity, Some(0.5));
+        assert_eq!(meta.unit.as_deref(), Some("kg"));
+    }
+
+    #[test]
+    fn zero_stock_is_kept_without_a_warning() {
+        let meta = analyze("Susu", "0 botol di kulkas");
+        assert_eq!(meta.quantity, Some(0.0));
+        assert_eq!(meta.unit.as_deref(), Some("botol"));
+        assert!(meta.warnings.is_empty(), "{:?}", meta.warnings);
+    }
+
+    #[test]
+    fn unrelated_ambiguous_date_does_not_unconfirm_a_precise_expiry() {
+        let meta = analyze(
+            "Susu",
+            "kedaluwarsa 12 Desember 2026, ada tanggal 1 Januari 2027",
+        );
+        assert_eq!(meta.expiration_date.as_deref(), Some("2026-12-12"));
+        assert_eq!(meta.date_confidence, DateConfidence::Confirmed);
+        assert!(meta.ambiguous_dates.contains(&"2027-01-01".to_string()));
+    }
+
+    #[test]
+    fn future_purchase_date_is_flagged() {
+        let meta = analyze("Kabel", "dibeli 12 Desember 2027");
+        assert_eq!(meta.purchase_date.as_deref(), Some("2027-12-12"));
+        assert!(meta.warnings.iter().any(|w| w.contains("masa depan")));
+    }
+
+    #[test]
+    fn product_names_do_not_become_storage_or_attributes() {
+        let meta = analyze("Tas Ransel", "warna hitam, 2 pcs");
+        assert_eq!(meta.storage_location, None);
+        assert_eq!(meta.quantity, Some(2.0));
+        assert_eq!(meta.attributes.get("Warna").map(String::as_str), Some("Hitam"));
+
+        let meta = analyze("Susu UHT Cokelat", "2 liter di kulkas");
+        assert_eq!(meta.category.as_deref(), Some("Makanan"));
+        assert!(!meta.attributes.contains_key("Warna"), "{:?}", meta.attributes);
+
+        let meta = analyze("Minyak Kayu Putih", "");
+        assert!(!meta.attributes.contains_key("Bahan"), "{:?}", meta.attributes);
+    }
+
 }
