@@ -27,6 +27,19 @@ const HEADED = process.argv.includes('--headed');
 const grepAt = process.argv.indexOf('--grep');
 const GREP = grepAt >= 0 ? process.argv[grepAt + 1] : null;
 
+// Headless Chrome outlives this script whenever a run is interrupted: the
+// zygote processes are re-parented to init and spin near 100% CPU until the
+// machine is starved, which then wedges keep-alive.sh and tunnel.sh and makes
+// the Rust server die with ENOSYS. Sweep them before every run and on the way
+// out. The bracket keeps pkill from matching its own command line.
+const CHROME_PATTERN = 'puppeteer_dev_chrome_pro[f]ile-';
+
+function sweepChrome() {
+  try {
+    spawnSync('pkill', ['-9', '-f', CHROME_PATTERN], { stdio: 'ignore' });
+  } catch { /* pkill exits 1 when nothing matched */ }
+}
+
 // ---------------------------------------------------------------------------
 // Assertions & test registry
 // ---------------------------------------------------------------------------
@@ -702,11 +715,25 @@ async function run() {
   const require = createRequire(join(PUPPETEER_DIR, 'package.json'));
   const puppeteer = require('puppeteer');
 
+  sweepChrome();
   console.log(`Menjalankan server uji pada ${BASE}…`);
   await startServer();
   browser = await puppeteer.launch({
     headless: !HEADED,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    // This host runs inside proot: when Chrome fans out too far, syscall
+    // emulation starts returning ENOSYS for fork/pipe and every daemon on the
+    // box dies with it. Keep the renderer count and heap deliberately small.
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--disable-extensions',
+      '--disable-background-networking',
+      '--disable-sync',
+      '--renderer-process-limit=2',
+      '--js-flags=--max-old-space-size=192',
+    ],
   });
 
   const queue = tests.filter((item) => !GREP
@@ -738,6 +765,7 @@ async function run() {
   } finally {
     if (browser) await browser.close().catch(() => {});
     await stopServer();
+    sweepChrome();
   }
 
   const total = results.passed + results.failed;
@@ -753,5 +781,18 @@ async function run() {
 run().catch(async (error) => {
   console.error(error);
   await stopServer();
+  sweepChrome();
   process.exit(2);
 });
+
+// An interrupted run (SIGINT/SIGTERM from a killed session) would otherwise
+// leave Chrome spinning forever, so tear the browser down on the way out.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, async () => {
+    if (browser) await browser.close().catch(() => {});
+    await stopServer();
+    sweepChrome();
+    process.exit(130);
+  });
+}
+process.on('exit', sweepChrome);

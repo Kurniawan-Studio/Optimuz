@@ -21,7 +21,15 @@ PID_FILE="${OPTIMUS_WATCH_PID:-/tmp/optimus-watchdog.pid}"
 LOG_DIR="${OPTIMUS_LOG_DIR:-$ROOT/logs}"
 SERVER_LOG="$LOG_DIR/server.log"
 WATCH_LOG="$LOG_DIR/watchdog.log"
+BEAT_FILE="$LOG_DIR/keep-alive.beat"
 mkdir -p "$LOG_DIR"
+
+# A heartbeat the supervisor reads: if this file stops being refreshed, this
+# loop has wedged (it has happened once, under heavy load) and must be
+# restarted from outside rather than trusted to recover on its own.
+# printf with %()T is a bash builtin — `date` would fork, and this host's
+# proot syscall emulation starts returning ENOSYS for fork under load.
+beat() { printf '%(%s)T' -1 >"$BEAT_FILE" 2>/dev/null || true; }
 
 # Polls the health endpoint. A watchdog must never die on curl itself.
 health_ok() {
@@ -34,7 +42,7 @@ port_in_use() {
 }
 
 log() {
-  printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >>"$WATCH_LOG"
+  printf '%s %s\n' "$(printf '%(%Y-%m-%dT%H:%M:%S%z)T' -1)" "$*" >>"$WATCH_LOG"
 }
 
 server_binary() {
@@ -66,6 +74,7 @@ if [ "${1:-start}" = "run" ]; then
   fails=0
 
   while true; do
+    beat
     if health_ok; then
       fails=0
       sleep "$INTERVAL"
