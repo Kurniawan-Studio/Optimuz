@@ -25,3 +25,6 @@ data/
 .env
 .env.*
 !.env.example
+
+# Downloaded tunnel binary (see tools/tunnel.sh)
+tools/cloudflared

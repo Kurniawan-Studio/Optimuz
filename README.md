@@ -179,6 +179,22 @@ menjawab — termasuk setelah `kill -9` atau reboot. `.bashrc` juga menyalakanny
 otomatis saat sesi baru dibuka. Log ada di `logs/server.log` dan
 `logs/watchdog.log`.
 
+### 5. Link publik (tanpa akun)
+
+Vercel/Netlify tidak bisa: aplikasi ini butuh binary Rust yang menyajikan
+`/api/*`, bukan file statis. Untuk membuka dari HP/laptop lain tanpa akun
+deploy, pakai terowongan Cloudflare:
+
+```bash
+bash tools/tunnel.sh          # nyalakan, cetak URL publik
+bash tools/tunnel.sh status   # URL + uji apakah benar-benar menjawab
+bash tools/tunnel.sh stop
+```
+
+URL terbaru selalu ada di `logs/tunnel-url.txt`. Quick tunnel **mengganti
+hostname tiap restart**, jadi ambil ulang URL dari file itu setelah reboot.
+`.bashrc` menyalakannya bersama watchdog server.
+
 ---
 
 ## Konfigurasi
@@ -302,6 +318,7 @@ assets/
 tools/
   build-engine.sh
   keep-alive.sh
+  tunnel.sh
   engine-selftest.mjs
   ui-test.mjs
   supabase-setup.mjs
