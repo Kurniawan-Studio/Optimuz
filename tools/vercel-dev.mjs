@@ -26,8 +26,7 @@ function argValue(name, fallback) {
   return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
 }
 
-function loadDotEnv() {
-  const file = join(ROOT, '.env');
+function loadDotEnvFile(file) {
   if (!existsSync(file)) return;
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
     const match = line.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
@@ -36,6 +35,15 @@ function loadDotEnv() {
     if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
     if (!(match[1] in process.env)) process.env[match[1]] = value;
   }
+}
+
+// `.env.vercel` holds the Supabase values used to exercise this emulator
+// against a real project. It is deliberately NOT named `.env`: the Rust
+// server loads `.env` through dotenvy, and Supabase credentials there would
+// switch that server into login-required auth mode, which this app forbids.
+function loadDotEnv() {
+  loadDotEnvFile(join(ROOT, '.env.vercel'));
+  loadDotEnvFile(join(ROOT, '.env'));
 }
 
 const IGNORE = (() => {
