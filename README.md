@@ -162,6 +162,23 @@ Buka `http://localhost:8080`.
 Server hanya menyajikan `index.html` dan folder `assets/`. Berkas `.env`,
 sumber server, dan SQL tidak dapat diunduh lewat HTTP.
 
+### 4. Menjaga server tetap hidup
+
+`cargo run` ikut mati begitu terminal ditutup, dan mesin yang restart akan
+menghapus semuanya. Tanpa systemd maupun cron, pakai watchdog mandiri:
+
+```bash
+bash tools/keep-alive.sh          # nyalakan watchdog + server
+bash tools/keep-alive.sh status   # cek kesehatan
+bash tools/keep-alive.sh stop     # hentikan keduanya
+```
+
+Watchdog berjalan di sesi terminalnya sendiri (tahan terminal ditutup),
+memeriksa `/api/health` tiap 5 detik, dan memulai ulang server begitu berhenti
+menjawab — termasuk setelah `kill -9` atau reboot. `.bashrc` juga menyalakannya
+otomatis saat sesi baru dibuka. Log ada di `logs/server.log` dan
+`logs/watchdog.log`.
+
 ---
 
 ## Konfigurasi
@@ -284,6 +301,7 @@ assets/
   wasm/              Hasil build (dibuat oleh tools/build-engine.sh)
 tools/
   build-engine.sh
+  keep-alive.sh
   engine-selftest.mjs
   ui-test.mjs
   supabase-setup.mjs

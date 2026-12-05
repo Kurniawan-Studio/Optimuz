@@ -16,6 +16,7 @@ Thumbs.db
 
 # Local scratch
 *.log
+logs/
 
 # Local inventory data (dev fallback)
 data/
