@@ -153,6 +153,34 @@ function registerRoutes() {
 // Start
 // ---------------------------------------------------------------------------
 
+/**
+ * Reads `/api/config` with short, bounded retries.
+ *
+ * The first request after a cold start can lose a race with the server, so a
+ * couple of fast retries turn a flaky load into an instant one. Every attempt
+ * carries its own deadline, so this can never hang the boot screen.
+ */
+async function fetchConfigWithRetry(onProgress, attempts = 3) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    if (attempt > 1 && onProgress) {
+      onProgress(`Menghubungi server inventaris… (percobaan ${attempt}/${attempts})`);
+    }
+    try {
+      return await api.config();
+    } catch (error) {
+      lastError = error;
+      // A genuine 4xx (bad request, missing endpoint) will not improve by retrying.
+      if (error && error.status >= 400 && error.status < 500) break;
+      // A hung connection already burned its whole deadline: one more try is
+      // enough, and stalling the boot screen three times helps nobody.
+      if (error && error.code === 'timeout' && attempt >= 2) break;
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+    }
+  }
+  throw lastError || new Error('Konfigurasi tidak tersedia.');
+}
+
 async function boot() {
   wireShell();
 
@@ -163,9 +191,12 @@ async function boot() {
 
   setBoot({ message: 'Memuat mesin analisis…' });
   let engineOk = true;
+  let bootSettled = false;
   const enginePromise = loadEngine().then(
     () => {
-      setBoot({ message: 'Menghubungi server inventaris…' });
+      // Only update the line while the boot screen is still in charge; a late
+      // engine must never overwrite the real config error with progress text.
+      if (!bootSettled) setBoot({ message: 'Menghubungi server inventaris…' });
       return true;
     },
     (error) => {
@@ -177,9 +208,12 @@ async function boot() {
 
   let config;
   try {
-    config = await api.config();
+    config = await fetchConfigWithRetry((message) => {
+      if (!bootSettled) setBoot({ message });
+    });
     setConfig(config);
   } catch (error) {
+    bootSettled = true;
     setBoot({
       message: 'Server OPTIMUS tidak dapat dihubungi.',
       error: true,
@@ -187,7 +221,6 @@ async function boot() {
         + '\n\nJalankan server dari folder proyek:\n  cargo run -p optimus-server\n\n'
         + 'Lalu buka http://localhost:8080',
     });
-    await enginePromise;
     return;
   }
 
@@ -235,8 +268,18 @@ async function boot() {
   const initialPath = (location.hash || '#/inventaris').replace(/^#\/?/, '').split('?')[0] || 'inventaris';
   markActive(initialPath);
 
-  const engine = await enginePromise;
-  if (!engine) {
+  // The shell is already usable, so never hold the whole app hostage to the
+  // WebAssembly download: wait briefly, then let the engine chip report the
+  // remaining state while the UI keeps working.
+  const engine = await Promise.race([
+    enginePromise,
+    new Promise((resolve) => setTimeout(() => resolve('slow'), 3000)),
+  ]);
+  if (engine === 'slow') {
+    enginePromise.then((ready) => {
+      if (ready) announce('Mesin analisis siap.');
+    });
+  } else if (!engine) {
     notify.warn(
       'Pratinjau lokal tidak tersedia',
       'Server tetap dapat menganalisis barang. Muat ulang halaman untuk mencoba mesin lagi.',
@@ -244,6 +287,7 @@ async function boot() {
     announce('Pratinjau mesin tidak tersedia. Analisis server tetap berjalan.');
   }
 
+  bootSettled = true;
   requestAnimationFrame(() => {
     setBoot({ done: true });
     setTimeout(() => {

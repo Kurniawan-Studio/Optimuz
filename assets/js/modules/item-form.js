@@ -10,7 +10,7 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { modal, notify } from '../ui/overlay.js';
 import { api } from '../core/api.js';
-import { previewLocally } from '../core/wasm.js';
+import { previewLocally, onEngineState } from '../core/wasm.js';
 import { formatDate, formatQuantity } from '../core/format.js';
 
 const KIND_LABEL = {
@@ -185,6 +185,9 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
     errorLine,
   );
 
+  // Refresh the preview the moment the engine becomes ready: it may still be
+  // downloading when the form opens, so the first render can be the fallback.
+  let unsubscribeEngine = () => {};
   const dlg = modal({
     title: editing ? 'Ubah barang' : 'Tambah barang',
     body: form,
@@ -195,11 +198,15 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
     wide: true,
     onClose: () => {
       closed = true;
+      unsubscribeEngine();
       if (timer) clearTimeout(timer);
     },
   });
 
   renderPreview();
+  unsubscribeEngine = onEngineState(({ state }) => {
+    if (!closed && (state === 'ready' || state === 'error')) renderPreview();
+  });
   requestAnimationFrame(() => {
     nameInput.focus();
     if (nameInput.value) nameInput.select();

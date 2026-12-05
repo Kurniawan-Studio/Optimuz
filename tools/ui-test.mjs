@@ -582,6 +582,70 @@ test('konfigurasi publik tidak memuat rahasia', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Tests — boot
+// ---------------------------------------------------------------------------
+
+suite('Layar muat');
+
+test('layar muat tidak menggantung saat server macet', async () => {
+  // The boot overlay must reach a verdict on its own. A `/api/config` that
+  // accepts the socket and then stays silent used to freeze the app forever on
+  // "Menghubungi server inventaris…".
+  const page = await browser.newPage();
+  const started = Date.now();
+  try {
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      if (request.url().includes('/api/config')) return; // never answer
+      request.continue();
+    });
+    await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+      () => document.getElementById('boot-retry')?.hidden === false,
+      { timeout: 20000 },
+    );
+    const elapsed = Date.now() - started;
+    const state = await page.evaluate(() => ({
+      message: document.getElementById('boot-msg')?.textContent || '',
+      detail: document.getElementById('boot-detail')?.textContent || '',
+    }));
+    ok(elapsed < 15000, `gagal cepat (${elapsed}ms)`);
+    includes(state.message, 'tidak dapat dihubungi', 'pesan kegagalan jelas');
+    includes(state.detail, 'merespons', 'detail menyebut batas waktu');
+  } finally {
+    await page.close().catch(() => {});
+  }
+});
+
+test('server yang menolak koneksi juga memberi pesan jelas', async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      if (request.url().includes('/api/')) {
+        request.abort('connectionrefused');
+        return;
+      }
+      request.continue();
+    });
+    const started = Date.now();
+    await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+      () => document.getElementById('boot-retry')?.hidden === false,
+      { timeout: 20000 },
+    );
+    const elapsed = Date.now() - started;
+    ok(elapsed < 15000, `gagal cepat (${elapsed}ms)`);
+    const message = await page.$eval('#boot-msg', (node) => node.textContent);
+    includes(message, 'tidak dapat dihubungi', 'pesan kegagalan jelas');
+  } finally {
+    await page.close().catch(() => {});
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Tests — responsive
 // ---------------------------------------------------------------------------
 

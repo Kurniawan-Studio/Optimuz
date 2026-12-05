@@ -53,26 +53,52 @@ async function refreshSession() {
   });
 }
 
-async function request(path, { method = 'GET', body, auth = true, signal } = {}, retried = false) {
+// Every request carries a deadline. Without it a stalled connection leaves the
+// boot screen on "Menghubungi server inventaris…" forever.
+const DEFAULT_TIMEOUT = 8000;
+
+async function request(
+  path,
+  { method = 'GET', body, auth = true, signal, timeout = DEFAULT_TIMEOUT } = {},
+  retried = false,
+) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const token = auth ? tokenStore.access : '';
   if (token) headers.Authorization = `Bearer ${token}`;
+
+  const controller = new AbortController();
+  const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : null;
+  const forwardAbort = () => controller.abort();
+  const callerAborted = () => !!(signal && signal.aborted);
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+  }
 
   let response;
   try {
     response = await fetch(`/api${path}`, {
       method,
       headers,
-      signal,
+      signal: controller.signal,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (err) {
-    if (err && err.name === 'AbortError') throw err;
+    if (callerAborted()) throw err;
+    if (err && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+      throw new ApiError(
+        `Server OPTIMUS tidak merespons dalam ${Math.round(timeout / 1000)} detik. Periksa server lalu coba lagi.`,
+        { code: 'timeout' },
+      );
+    }
     throw new ApiError(
       'Server OPTIMUS tidak dapat dihubungi. Pastikan server berjalan (cargo run -p optimus-server).',
       { code: 'server_unreachable' },
     );
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', forwardAbort);
   }
 
   // Access tokens are short-lived. Refresh once, then replay the original
@@ -108,7 +134,9 @@ async function request(path, { method = 'GET', body, auth = true, signal } = {},
 }
 
 export const api = {
-  config: () => request('/config', { auth: false }),
+  // Config is a tiny static payload, so a short deadline is plenty and a
+  // hung connection fails in seconds instead of blocking the whole app.
+  config: (options) => request('/config', { auth: false, timeout: 2500, ...options }),
 
   async me() {
     if (!tokenStore.access) return null;
