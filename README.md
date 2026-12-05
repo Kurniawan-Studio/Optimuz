@@ -234,8 +234,58 @@ AI, model, atau API key.
 
 ## Deploy
 
-Produksi memerlukan server Rust (bukan hanya hosting statis) karena API dan
-Supabase diakses dari server.
+### Vercel (tanpa biner Rust)
+
+Vercel tidak bisa menjalankan biner Rust, jadi repo ini membawa jalur kedua
+yang identik: fungsi Node di `api/` yang memanggil mesin Rust yang sama lewat
+WebAssembly, lalu menyimpan ke Supabase. Kontrak API-nya persis sama dengan
+server Rust — rangkaian uji yang sama lulus di keduanya.
+
+**1. Buat project Supabase (gratis, sekali saja):**
+
+1. Buka [supabase.com](https://supabase.com) → **New project**.
+2. Catat **Project URL** dan **anon public key** di *Project Settings → API*.
+3. Buka **SQL Editor**, tempel seluruh isi `server/supabase/schema-open.sql`
+   (inventaris bersama, tanpa login, dimulai kosong), lalu **Run**.
+
+**2. Isi variabel lingkungan di Vercel:**
+
+*Project → Settings → Environment Variables* → tambahkan dua entri:
+
+```
+SUPABASE_URL       https://<ref>.supabase.co
+SUPABASE_ANON_KEY  <anon public key>
+```
+
+Berlaku untuk *Production*, *Preview*, dan *Development*. Kunci anon tidak
+pernah masuk ke bundel peramban: hanya fungsi `api/` yang membacanya.
+
+**3. Deploy.** Import repo ini ke Vercel (Framework: *Other*, Output Directory:
+`.`), atau hubungkan GitHub lalu push. Yang dibutuhkan hanya `index.html`,
+`assets/`, `api/`, `lib/`, dan `404.html` — `.vercelignore` membuang sumber
+Rust, SQL, data, dan log agar tidak ikut terpublikasi.
+
+**4. Periksa:**
+
+```bash
+curl https://<domain>.vercel.app/api/health
+# {"ok":true,"storage":"supabase","auth":"local","engine":"rust",...}
+```
+
+Kalau `storage` bernilai `unconfigured`, variabel lingkungan belum terisi atau
+deployment belum di-*redeploy*.
+
+Uji jalur Vercel secara lokal sebelum push:
+
+```bash
+node tools/vercel-dev.mjs --port 8138        # statis + api/ + Supabase palsu
+UI_TEST_BACKEND=vercel node tools/ui-test.mjs # 87 pemeriksaan yang sama
+```
+
+### Server Rust sendiri
+
+Produksi berbasis biner memerlukan server Rust (bukan hanya hosting statis)
+karena API dan Supabase diakses dari server.
 
 **Render (paling cepat):**
 
@@ -278,13 +328,17 @@ node tools/engine-selftest.mjs
 
 # End-to-end browser: server sungguhan, penyimpanan sementara, Chrome headless
 node tools/ui-test.mjs
+
+# Jalur Vercel yang sama: statis + fungsi api/ + Supabase palsu
+UI_TEST_BACKEND=vercel node tools/ui-test.mjs
 ```
 
 Status verifikasi saat ini:
 
 - `cargo test --workspace`: **112 tes lulus** (106 engine, 6 server).
 - `node tools/engine-selftest.mjs`: **88 pemeriksaan lulus**.
-- `node tools/ui-test.mjs`: **87 pemeriksaan lulus** dalam 29 skenario.
+- `node tools/ui-test.mjs`: **87 pemeriksaan lulus** dalam 29 skenario, lulus
+  untuk **kedua backend** (server Rust dan fungsi Vercel).
 - Uji browser mencakup 360px dan 1440px, pencarian, filter, ubah, hapus,
   persistensi, XSS, validasi API, tanggal ambigu, bulan-tahun, jumlah rapat
   dan desimal, layar muat yang tidak menggantung, serta batas keamanan

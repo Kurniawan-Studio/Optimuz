@@ -1,0 +1,35 @@
+# Berkas yang tidak ikut ter-deploy ke Vercel.
+#
+# Vercel menyajikan isi repo sebagai situs statis, jadi apa pun yang ada di
+# sini bisa diunduh publik. Hanya frontend + fungsi `api/` + mesin WebAssembly
+# yang memang dibutuhkan di produksi.
+#
+# Semua pola diawali garis miring supaya dijangkar ke root: tanpa itu, pola
+# `engine/` juga akan menelan `lib/engine/` yang berisi mesin WebAssembly dan
+# membuat deployment mati total.
+
+# Mesin Rust dan server — tidak bisa dijalankan Vercel, dan tidak boleh bocor.
+/target/
+/engine/
+/server/
+/Cargo.toml
+/Cargo.lock
+/Dockerfile
+/.dockerignore
+/render.yaml
+
+# Perkakas pengembangan dan pengujian.
+/tools/
+
+# Data dan log lokal.
+/data/
+/logs/
+
+# Contoh lingkungan tidak boleh tersaji sebagai berkas statis.
+/.env.example
+
+# Dokumen dan berkas bantu.
+/README.md
+/LICENSE
+/.gitignore
+/.git/

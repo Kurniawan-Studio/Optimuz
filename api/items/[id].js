@@ -1,0 +1,56 @@
+/**
+ * Perubahan dan penghapusan satu barang, diidentifikasi lewat `/api/items/:id`.
+ */
+'use strict';
+
+const {
+  ApiError, analyze, handler, hydrate, json, normalizeText, nowIso,
+  readBody, rest, todayIso,
+} = require('../../lib/api');
+
+function itemId(req) {
+  const value = req.query && typeof req.query.id === 'string' ? req.query.id.trim() : '';
+  if (!value) throw ApiError.notFound('Barang tidak ditemukan.');
+  return value;
+}
+
+async function findItem(id) {
+  const rows = await rest('GET', 'inventory_items', {
+    query: { select: '*', id: `eq.${id}`, limit: '1' },
+  });
+  return rows[0] || null;
+}
+
+module.exports = handler({
+  PATCH: async (req, res) => {
+    const id = itemId(req);
+    const existing = await findItem(id);
+    if (!existing) throw ApiError.notFound('Barang tidak ditemukan.');
+
+    const body = await readBody(req);
+    const { name, description } = normalizeText(body);
+    const metadata = analyze(name, description, todayIso());
+    const rows = await rest('PATCH', 'inventory_items', {
+      query: { select: '*', id: `eq.${id}` },
+      body: {
+        name,
+        description,
+        expiration_date: metadata.expiration_date || null,
+        extracted_metadata: metadata,
+        updated_at: nowIso(),
+      },
+    });
+    const saved = rows[0];
+    if (!saved) throw ApiError.notFound('Barang tidak ditemukan.');
+    json(res, 200, { item: hydrate(saved) });
+  },
+
+  DELETE: async (req, res) => {
+    const id = itemId(req);
+    const rows = await rest('DELETE', 'inventory_items', {
+      query: { select: '*', id: `eq.${id}` },
+    });
+    if (!rows.length) throw ApiError.notFound('Barang tidak ditemukan.');
+    json(res, 200, { ok: true });
+  },
+});

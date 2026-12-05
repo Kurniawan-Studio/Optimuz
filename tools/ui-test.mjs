@@ -89,6 +89,11 @@ function shortDate(iso) {
 let server = null;
 let dataDir = null;
 
+// `UI_TEST_BACKEND=vercel` menguji jalur deployment Vercel: berkas statis plus
+// fungsi-fungsi Node di api/ (tools/vercel-dev.mjs), tanpa biner Rust. Kedua
+// backend harus lulus rangkaian uji yang sama — itulah bukti kontraknya sama.
+const USE_VERCEL = process.env.UI_TEST_BACKEND === 'vercel';
+
 async function ensureServerBinary() {
   const bin = join(ROOT, 'target/debug/optimus-server');
   // Always build: the binary must match the source under test, not whatever
@@ -103,20 +108,28 @@ async function ensureServerBinary() {
 }
 
 async function startServer() {
-  const bin = await ensureServerBinary();
-  dataDir = mkdtempSync(join(tmpdir(), 'optimus-ui-data-'));
-  server = spawn(bin, [], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      OPTIMUS_ROOT: ROOT,
-      OPTIMUS_DATA_DIR: dataDir,
-      OPTIMUS_STORE: 'file',
-      RUST_LOG: 'error',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  if (USE_VERCEL) {
+    server = spawn(process.execPath, [join(ROOT, 'tools/vercel-dev.mjs'), '--port', String(PORT)], {
+      cwd: ROOT,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } else {
+    const bin = await ensureServerBinary();
+    dataDir = mkdtempSync(join(tmpdir(), 'optimus-ui-data-'));
+    server = spawn(bin, [], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        PORT: String(PORT),
+        OPTIMUS_ROOT: ROOT,
+        OPTIMUS_DATA_DIR: dataDir,
+        OPTIMUS_STORE: 'file',
+        RUST_LOG: 'error',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  }
   let stderr = '';
   server.stderr.on('data', (chunk) => { stderr += String(chunk); });
 
