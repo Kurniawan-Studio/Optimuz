@@ -7,7 +7,6 @@
  */
 
 import { h } from '../ui/dom.js';
-import { icon } from '../ui/icons.js';
 import { modal, notify } from '../ui/overlay.js';
 import { api } from '../core/api.js';
 import { previewLocally, onEngineState } from '../core/wasm.js';
@@ -176,11 +175,6 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
         + 'Tanggal hanya muncul bila Anda menuliskannya.'),
     ),
     preview,
-    h('div.form__note', {},
-      icon('spark', { size: 16 }),
-      h('span', {},
-        'Semua isi hanya tersimpan di inventaris Anda.'),
-    ),
     errorLine,
   );
 

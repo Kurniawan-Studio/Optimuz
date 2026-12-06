@@ -324,12 +324,6 @@ body[data-auth="masuk"] .account { display: none; }
 .field__hint { color: var(--text-3); font-size: 12px; }
 .field__error { color: var(--err); font-size: 12.5px; min-height: 0; }
 .field.is-invalid .input, .field.is-invalid .textarea { border-color: var(--err); }
-.form__note {
-  display: flex; gap: 9px; align-items: flex-start;
-  padding: 11px 13px; border-radius: var(--r-sm);
-  background: var(--surface-soft); color: var(--text-2); font-size: 12.5px;
-}
-.form__note svg { flex-shrink: 0; margin-top: 1px; color: var(--accent); }
 .form__actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 .preview { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-soft); padding: 11px 13px; }
