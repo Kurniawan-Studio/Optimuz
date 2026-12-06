@@ -4,9 +4,10 @@ mod error;
 mod store;
 
 use auth::{AuthService, User};
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Json;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post};
 use axum::Router;
 use chrono::{SecondsFormat, Utc};
@@ -18,10 +19,12 @@ use optimus_engine::inventory::types::{
 use optimus_engine::inventory::{analyze_item, status_for};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use store::Store;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
@@ -85,6 +88,147 @@ fn hydrate(mut item: InventoryItem, cfg: &Config) -> InventoryItem {
     );
     item.status = Some(status);
     item
+}
+
+// ---------------------------------------------------------------------------
+// Keamanan lapisan jaringan: pembatas laju per IP + header respons
+// ---------------------------------------------------------------------------
+//
+// DDoS berskala jaringan sudah ditangani Vercel/Cloudflare; ini lapisan
+// aplikasi. Kuncinya alamat IP asli dari `cf-connecting-ip`/`x-forwarded-for`
+// — permintaan tanpa keduanya (uji lokal langsung) tidak dibatasi. Bucket
+// disimpan di memori dan jumlahnya dibatasi agar peta sendiri tidak bisa
+// dipakai untuk memenuhi memori. Persis sama dengan `rateLimited()` di
+// `lib/api.js`.
+
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMIT_AUTH: u32 = 15;
+const RATE_LIMIT_API: u32 = 300;
+const RATE_MAX_BUCKETS: usize = 2048;
+
+struct RateBucket {
+    count: u32,
+    reset: Instant,
+}
+
+fn rate_buckets() -> &'static Mutex<HashMap<String, RateBucket>> {
+    static BUCKETS: OnceLock<Mutex<HashMap<String, RateBucket>>> = OnceLock::new();
+    BUCKETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn client_key(headers: &HeaderMap) -> String {
+    let raw = headers
+        .get("cf-connecting-ip")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| {
+            headers
+                .get("x-forwarded-for")
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.split(',').next().unwrap_or("").trim().to_string())
+        })
+        .unwrap_or_default();
+    let key = raw.trim();
+    if !key.is_empty()
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'.' || byte == b':')
+    {
+        key.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn rate_limited(key: &str, limit: u32) -> bool {
+    if key.is_empty() {
+        return false;
+    }
+    let now = Instant::now();
+    let mut map = rate_buckets()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if map.len() >= RATE_MAX_BUCKETS {
+        map.retain(|_, bucket| bucket.reset > now);
+        let mut drop = 256;
+        for stale in map.keys().cloned().collect::<Vec<_>>() {
+            map.remove(&stale);
+            drop -= 1;
+            if drop == 0 {
+                break;
+            }
+        }
+    }
+    match map.get_mut(key) {
+        Some(bucket) if bucket.reset > now => {
+            bucket.count += 1;
+            bucket.count > limit
+        }
+        _ => {
+            map.insert(
+                key.to_string(),
+                RateBucket {
+                    count: 1,
+                    reset: now + RATE_WINDOW,
+                },
+            );
+            false
+        }
+    }
+}
+
+async fn rate_limit(request: Request, next: Next) -> axum::response::Response {
+    let path = request.uri().path().to_string();
+    if !path.starts_with("/api") {
+        return next.run(request).await;
+    }
+    let is_auth = path.starts_with("/api/auth/")
+        && ["login", "signup", "refresh", "logout"]
+            .iter()
+            .any(|name| path.ends_with(name));
+    let limit = if is_auth { RATE_LIMIT_AUTH } else { RATE_LIMIT_API };
+    if rate_limited(&client_key(request.headers()), limit) {
+        return ApiError::too_many_requests().into_response();
+    }
+    next.run(request).await
+}
+
+/// CSP yang sama dengan `vercel.json` — tanpa inline script, tanpa eval.
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; \
+     connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
+     frame-ancestors 'none'";
+
+async fn security_headers(request: Request, next: Next) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        "content-security-policy",
+        HeaderValue::from_static(CSP),
+    );
+    headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    headers.insert(
+        "referrer-policy",
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    headers.insert(
+        "permissions-policy",
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+    );
+    headers.insert(
+        "cross-origin-opener-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        "x-permitted-cross-domain-policies",
+        HeaderValue::from_static("none"),
+    );
+    response
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +372,14 @@ async fn auth_me(
     ))
 }
 
+async fn auth_logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    state.auth.logout(bearer_token(&headers).as_deref()).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 // ---------------------------------------------------------------------------
 // Inventory
 // ---------------------------------------------------------------------------
@@ -367,6 +519,7 @@ fn api_router(state: AppState) -> Router {
         .route("/auth/signup", post(auth_signup))
         .route("/auth/refresh", post(auth_refresh))
         .route("/auth/me", get(auth_me))
+        .route("/auth/logout", post(auth_logout))
         .route("/items", get(list_items).post(create_item))
         .route("/items/{id}", axum::routing::patch(update_item).delete(delete_item))
         .route("/preview", post(preview_dates))
@@ -387,8 +540,9 @@ fn build_router(state: AppState) -> Router {
         .nest_service("/assets", assets)
         .fallback_service(shell)
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn(rate_limit))
+        .layer(middleware::from_fn(security_headers))
 }
 
 #[tokio::main]

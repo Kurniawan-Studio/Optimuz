@@ -58,11 +58,19 @@ async function run() {
   } catch (err) {
     console.error('[OPTIMUS] gagal merender rute', path, err);
     if (outlet) {
+      // Pesan galat bisa memuat teks dari mana pun — sisipkan sebagai teks
+      // biasa, bukan HTML, agar tidak jadi pintu XSS.
       const box = document.createElement('div');
       box.className = 'alert alert--err';
-      box.innerHTML =
-        `<div class="alert__body"><div class="alert__title">Halaman gagal dimuat</div>`
-        + `<div>${String(err && err.message ? err.message : err)}</div></div>`;
+      const body = document.createElement('div');
+      body.className = 'alert__body';
+      const title = document.createElement('div');
+      title.className = 'alert__title';
+      title.textContent = 'Halaman gagal dimuat';
+      const detail = document.createElement('div');
+      detail.textContent = String(err && err.message ? err.message : err);
+      body.append(title, detail);
+      box.appendChild(body);
       outlet.appendChild(box);
     }
     current = ctx;

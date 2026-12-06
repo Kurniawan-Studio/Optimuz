@@ -350,6 +350,54 @@ test('tidak mengekspos berkas server atau kunci rahasia', async () => {
   ok(!main.includes('SUPABASE_ANON_KEY'), 'tidak ada nama kunci Supabase di bundel peramban');
 });
 
+test('header keamanan ketat pada setiap respons', async () => {
+  const response = await fetch(`${BASE}/`);
+  const html = await response.text();
+  const csp = response.headers.get('content-security-policy') || '';
+  const scriptSrc = csp
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith('script-src')) || '';
+
+  ok(csp.length > 0, 'Content-Security-Policy terpasang');
+  includes(csp, "default-src 'self'", 'CSP default-src self');
+  includes(scriptSrc, "'wasm-unsafe-eval'", 'WASM tetap boleh dimuat');
+  ok(!scriptSrc.includes("'unsafe-inline'"), 'script-src tanpa unsafe-inline');
+  ok(!scriptSrc.includes("'unsafe-eval'"), 'script-src tanpa unsafe-eval');
+  is(response.headers.get('x-content-type-options'), 'nosniff', 'nosniff');
+  is(response.headers.get('x-frame-options'), 'DENY', 'x-frame-options');
+  ok(
+    (response.headers.get('referrer-policy') || '').length > 0,
+    'referrer-policy terpasang',
+  );
+  ok(!/<script(?![^>]*\ssrc=)/i.test(html), 'index.html tanpa script inline');
+});
+
+test('pembatas laju membatasi IP yang membanjiri jalur login', async () => {
+  const ip = '203.0.113.9';
+  let limited = null;
+  for (let attempt = 1; attempt <= 16; attempt += 1) {
+    const res = await fetch(`${BASE}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      body: JSON.stringify({ refresh_token: 'token-ngawur' }),
+    });
+    const body = await res.json().catch(() => null);
+    if (res.status === 429) { limited = { attempt, body }; break; }
+    is(res.status, 401, `percobaan ${attempt} masih ditolak dengan 401`);
+  }
+  ok(limited !== null, 'permintaan ke-16 atau lebih dibatasi 429');
+  if (limited) is(limited.body.error.code, 'rate_limited', 'kode rate_limited');
+
+  // IP lain tidak ikut terkena.
+  const other = await fetch(`${BASE}/api/auth/refresh`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.10' },
+    body: JSON.stringify({ refresh_token: 'token-ngawur' }),
+  });
+  is(other.status, 401, 'IP lain tidak kena pembatasan');
+});
+
 test('rute tidak dikenal kembali ke inventaris', async ({ page }) => {
   await page.evaluate(() => { location.hash = '#/tidak-ada'; });
   await page.waitForFunction(() => location.hash === '#/inventaris', { timeout: 5000 });
@@ -638,6 +686,23 @@ test('konfigurasi publik tidak memuat rahasia', async () => {
   is(config.body.engine.runtime, 'rust', 'runtime mesin');
   ok(!('ai' in config.body), 'tidak ada konfigurasi AI');
   ok(!('service_role' in config.body), 'tidak ada service role');
+});
+
+test('logout mencabut sesi di server', async () => {
+  const out = await api('/api/auth/logout', { method: 'POST' });
+  is(out.status, 200, 'logout diterima');
+  is(out.body && out.body.ok, true, 'logout sukses');
+
+  if (USE_VERCEL) {
+    const old = session.access;
+    const stale = await fetch(`${BASE}/api/items`, {
+      headers: { authorization: `Bearer ${old}` },
+    });
+    is(stale.status, 401, 'token lama tidak berlaku setelah logout');
+    await ensureSession(); // sesi baru untuk sisa rangkaian uji
+    const fresh = await api('/api/items');
+    is(fresh.status, 200, 'sesi baru bekerja');
+  }
 });
 
 // ---------------------------------------------------------------------------

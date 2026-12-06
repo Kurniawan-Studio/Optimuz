@@ -78,6 +78,15 @@ impl AuthService {
         }
     }
 
+    /// Padanan `TOKEN_RE` di `lib/api.js`: `[A-Za-z0-9_-]{32,128}`. Token yang
+    /// formatnya aneh ditolak sebelum menyentuh jaringan.
+    fn valid_token(token: &str) -> bool {
+        (32..=128).contains(&token.len())
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    }
+
     async fn rest_get(
         &self,
         sb: &SupabaseConfig,
@@ -165,8 +174,47 @@ impl AuthService {
             .map_err(|e| ApiError::upstream(format!("Respons Supabase tidak valid: {e}")))
     }
 
+    /// Menghapus satu baris sesi (logout). Gagal dianggap tidak apa-apa:
+    /// token tetap hidup sampai kedaluwarsa, tapi klien sudah membersihkannya.
+    async fn rest_delete(
+        &self,
+        sb: &SupabaseConfig,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<(), ApiError> {
+        let mut url = reqwest::Url::parse(&format!("{}/rest/v1/{}", Self::base(&sb.url), path))
+            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            for (key, value) in query {
+                pairs.append_pair(key, value);
+            }
+        }
+        let response = self
+            .http
+            .delete(url.as_str())
+            .header("apikey", &sb.anon_key)
+            .bearer_auth(&sb.anon_key)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+        let status = response.status();
+        if !status.is_success() && status != reqwest::StatusCode::NO_CONTENT {
+            let body = response.text().await.unwrap_or_default();
+            return Err(ApiError::upstream(format!(
+                "Supabase menolak permintaan ({status}): {}",
+                body.chars().take(180).collect::<String>()
+            )));
+        }
+        Ok(())
+    }
+
     /// Token sesi → pengguna; `None` bila tidak dikenal atau kedaluwarsa.
     async fn session_user(&self, token: &str) -> Result<Option<User>, ApiError> {
+        if !Self::valid_token(token) {
+            return Ok(None);
+        }
         let sb = self.sb()?;
         let rows = self
             .rest_get(
@@ -251,10 +299,20 @@ impl AuthService {
                 ],
             )
             .await?;
-        let row = rows
-            .as_array()
-            .and_then(|list| list.first())
-            .ok_or_else(|| ApiError::unauthorized("Nama pengguna atau kata sandi salah."))?;
+        let row = match rows.as_array().and_then(|list| list.first()) {
+            Some(row) => row,
+            None => {
+                // Waktu "pengguna tak ada" disamakan dengan "kata sandi salah"
+                // agar daftar username tidak bisa ditebak lewat selisih waktu.
+                let _ = Self::hash_password(
+                    password,
+                    "00000000000000000000000000000000",
+                );
+                return Err(ApiError::unauthorized(
+                    "Nama pengguna atau kata sandi salah.",
+                ));
+            }
+        };
         let stored = row
             .get("password_hash")
             .and_then(Value::as_str)
@@ -316,5 +374,26 @@ impl AuthService {
             .await?
             .ok_or_else(|| ApiError::unauthorized("Sesi kedaluwarsa. Silakan masuk kembali."))?;
         Ok(Self::session_value(&user, refresh_token))
+    }
+
+    /// Mencabut satu sesi (logout). Token tidak valid atau mode lokal →
+    /// diabaikan dengan aman, selalu `Ok`.
+    pub async fn logout(&self, token: Option<&str>) -> Result<(), ApiError> {
+        let token = token.unwrap_or_default().trim().to_string();
+        if self.supabase.is_none() || !Self::valid_token(&token) {
+            return Ok(());
+        }
+        let sb = self.sb()?;
+        if let Err(error) = self
+            .rest_delete(
+                sb,
+                "app_sessions",
+                &[("token", format!("eq.{token}"))],
+            )
+            .await
+        {
+            tracing::warn!("logout: sesi tidak dapat dicabut ({error:?})");
+        }
+        Ok(())
     }
 }

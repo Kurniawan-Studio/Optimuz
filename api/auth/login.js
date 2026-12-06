@@ -8,7 +8,7 @@
 
 const {
   ApiError, cleanPassword, cleanUsername, createSession, handler, json, readBody,
-  rest, sessionPayload, verifyPassword,
+  rest, sessionPayload, verifyPassword, verifyPasswordDummy,
 } = require('../../lib/api');
 
 module.exports = handler({
@@ -25,7 +25,12 @@ module.exports = handler({
       },
     });
     const user = rows[0];
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    if (!user) {
+      // Waktu disamakan: pengguna tak ada tetap menghitung satu hash.
+      verifyPasswordDummy(password);
+      throw ApiError.unauthorized('Nama pengguna atau kata sandi salah.');
+    }
+    if (!verifyPassword(password, user.password_hash)) {
       throw ApiError.unauthorized('Nama pengguna atau kata sandi salah.');
     }
 

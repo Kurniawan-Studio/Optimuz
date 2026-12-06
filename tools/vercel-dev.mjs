@@ -135,6 +135,32 @@ function serveNotFound(res) {
 const PORT = Number(argValue('--port', process.env.PORT || 8138));
 const REAL_SUPABASE = process.argv.includes('--real-supabase');
 
+// Meniru `vercel.json`: setiap respons — termasuk 404 dan galat — membawa
+// header keamanan yang sama, sehingga suite uji lulus di kedua backend.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const SECURITY_HEADERS = {
+  'content-security-policy': CSP,
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
+  'x-permitted-cross-domain-policies': 'none',
+};
+
 loadDotEnv();
 
 if (!REAL_SUPABASE) {
@@ -146,6 +172,7 @@ if (!REAL_SUPABASE) {
 }
 
 const server = createServer(async (req, res) => {
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(key, value);
   let url;
   try {
     url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));

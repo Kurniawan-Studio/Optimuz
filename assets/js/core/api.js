@@ -170,6 +170,12 @@ export const api = {
   },
 
   async logout() {
+    // Cabut sesi di server dulu (best-effort), lalu bersihkan token lokal.
+    try {
+      await request('/auth/logout', { method: 'POST' });
+    } catch {
+      // offline / token sudah mati — tetap lanjut membersihkan lokal.
+    }
     tokenStore.clear();
   },
 
