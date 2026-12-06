@@ -9,7 +9,7 @@ module.exports = handler({
     json(res, 200, {
       ok: true,
       storage: supabaseConfig() ? 'supabase' : 'unconfigured',
-      auth: 'local',
+      auth: supabaseConfig() ? 'username' : 'local',
       engine: 'rust',
       mode: 'deterministic',
       version: info.version,

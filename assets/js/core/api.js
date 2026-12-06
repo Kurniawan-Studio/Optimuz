@@ -144,11 +144,11 @@ export const api = {
     return payload ? payload.user : null;
   },
 
-  async login(email, password) {
+  async login(username, password) {
     const payload = await request('/auth/login', {
       method: 'POST',
       auth: false,
-      body: { email, password },
+      body: { username, password },
     });
     tokenStore.save({
       access: payload && payload.access_token,
@@ -157,13 +157,12 @@ export const api = {
     return payload;
   },
 
-  async signup(email, password) {
+  async signup(username, password) {
     const payload = await request('/auth/signup', {
       method: 'POST',
       auth: false,
-      body: { email, password },
+      body: { username, password },
     });
-    // Supabase may return a session immediately, or require email confirmation.
     if (payload && payload.access_token) {
       tokenStore.save({ access: payload.access_token, refresh: payload.refresh_token });
     }

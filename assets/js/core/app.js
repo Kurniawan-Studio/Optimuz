@@ -15,7 +15,8 @@ export function setUser(user) {
 }
 
 export function isSupabaseAuth() {
-  return !!(app.config && app.config.auth && app.config.auth.mode === 'supabase');
+  // Mode `username` = Supabase terisi: login nama pengguna + 5 angka wajib.
+  return !!(app.config && app.config.auth && app.config.auth.mode === 'username');
 }
 
 export function requiresLogin() {

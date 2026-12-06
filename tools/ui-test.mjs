@@ -105,7 +105,29 @@ let dataDir = null;
 // `UI_TEST_BACKEND=vercel` menguji jalur deployment Vercel: berkas statis plus
 // fungsi-fungsi Node di api/ (tools/vercel-dev.mjs), tanpa biner Rust. Kedua
 // backend harus lulus rangkaian uji yang sama — itulah bukti kontraknya sama.
+// Jalur Vercel berjalan dalam mode username, jadi suite masuk lebih dulu
+// sebagai pengguna uji lalu menanamkan token sesi ke setiap halaman.
 const USE_VERCEL = process.env.UI_TEST_BACKEND === 'vercel';
+
+const TEST_USER = { username: 'uitest', password: '12345' };
+let session = null;
+
+async function ensureSession() {
+  let res = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(TEST_USER),
+  });
+  if (res.status === 401) {
+    res = await api('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(TEST_USER),
+    });
+  }
+  if (res.status !== 200 || !res.body || !res.body.access_token) {
+    throw new Error(`Sesi uji gagal disiapkan: ${res.status} ${JSON.stringify(res.body)}`);
+  }
+  session = { access: res.body.access_token, refresh: res.body.refresh_token };
+}
 
 async function ensureServerBinary() {
   const bin = join(ROOT, 'target/debug/optimus-server');
@@ -172,9 +194,12 @@ async function stopServer() {
 }
 
 async function api(path, options = {}) {
+  const headers = {};
+  if (options.body) headers['content-type'] = 'application/json';
+  if (USE_VERCEL && session) headers.authorization = `Bearer ${session.access}`;
   const response = await fetch(`${BASE}${path}`, {
-    headers: options.body ? { 'content-type': 'application/json' } : undefined,
     ...options,
+    headers: { ...headers, ...(options.headers || {}) },
   });
   const text = await response.text();
   let body = null;
@@ -213,6 +238,14 @@ async function newPage() {
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   page.on('pageerror', (error) => pageErrors.push(String(error)));
+  if (USE_VERCEL && session) {
+    // Tanamkan sesi uji sebelum skrip aplikasi berjalan: mode username tidak
+    // membuka inventaris tanpa token.
+    await page.evaluateOnNewDocument((tokens) => {
+      localStorage.setItem('optimus.access_token', tokens.access);
+      localStorage.setItem('optimus.refresh_token', tokens.refresh);
+    }, session);
+  }
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle0' });
   await waitReady(page);
   return { page, consoleErrors, pageErrors };
@@ -608,6 +641,122 @@ test('konfigurasi publik tidak memuat rahasia', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Tests — login username (hanya mode Vercel; mode lokal sengaja tanpa login)
+// ---------------------------------------------------------------------------
+
+if (USE_VERCEL) {
+  suite('Login username & sesi');
+
+  test('API menuntut sesi dan memakai kata sandi 5 angka', async () => {
+    const bad = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'x', password: '12' }),
+    });
+    is(bad.status, 400, 'data tidak valid ditolak');
+    is(bad.body.error.code, 'bad_request', 'kode bad_request');
+
+    const wrong = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'uitest', password: '99999' }),
+    });
+    is(wrong.status, 401, 'kata sandi salah ditolak');
+    is(wrong.body.error.code, 'unauthorized', 'kode unauthorized');
+
+    const anon = await fetch(`${BASE}/api/items`);
+    is(anon.status, 401, 'barang tanpa sesi ditolak');
+
+    const config = await api('/api/config');
+    is(config.body.auth.mode, 'username', 'mode autentikasi username');
+    const health = await api('/api/health');
+    is(health.body.auth, 'username', 'health melaporkan mode username');
+  });
+
+  test('layar masuk dari nol, lalu barang menampilkan siapa yang menambah', async () => {
+    const page = await browser.newPage();
+    const pageErrors = [];
+    const consoleErrors = [];
+    const loginAttempts = [];
+    page.on('pageerror', (error) => pageErrors.push(String(error)));
+    page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
+    page.on('request', (request) => {
+      if (request.url().includes('/api/auth/login')) loginAttempts.push(request.postData());
+    });
+    try {
+      await page.setViewport({ width: 1280, height: 900 });
+      // Profil browser dipakai bersama oleh semua halaman uji: tanpa ini,
+      // token sesi dari tes sebelumnya masih ada dan layar masuk dilewati.
+      await page.evaluateOnNewDocument(() => {
+        try { localStorage.clear(); } catch { /* ignore */ }
+      });
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle0' });
+      await page.waitForFunction(() => !document.querySelector('#boot'), { timeout: 20000 });
+      await page.waitForSelector('.auth__card input[name="username"]', { timeout: 10000 });
+      is(await page.evaluate(() => location.hash), '#/masuk', 'pengunjung baru diarahkan ke masuk');
+
+      await page.type('.auth__card input[name="username"]', 'uitest');
+      await page.type('.auth__card input[name="password"]', '99999');
+      await page.click('.auth__card button[type="submit"]');
+      await page.waitForFunction(
+        () => (document.querySelector('.field__error') || {}).textContent?.includes('salah'),
+        { timeout: 5000 },
+      );
+      ok(true, 'kata sandi salah menampilkan pesan');
+
+      await page.$eval('.auth__card input[name="password"]', (element) => { element.value = ''; });
+      await page.type('.auth__card input[name="password"]', '12345');
+      await page.click('.auth__card button[type="submit"]');
+      try {
+        await page.waitForFunction(
+          () => {
+            const list = document.querySelector('#item-list');
+            return list && !list.querySelector('.loading');
+          },
+          { timeout: 15000 },
+        );
+      } catch (waitError) {
+        const diag = await page.evaluate(() => ({
+          hash: location.hash,
+          galat: (document.querySelector('.field__error') || {}).textContent || '',
+          user: (document.querySelector('.auth__card input[name="username"]') || {}).value,
+          pass: (document.querySelector('.auth__card input[name="password"]') || {}).value,
+          adaDaftar: !!document.querySelector('#item-list'),
+          memuat: !!document.querySelector('#item-list .loading'),
+          boot: !!document.querySelector('#boot'),
+        }));
+        throw new Error(
+          `inventaris tidak terbuka: ${JSON.stringify(diag)}`
+          + ` | percobaan=${JSON.stringify(loginAttempts)}`
+          + ` | konsol=${consoleErrors.join(' ~ ') || '-'}`
+          + ` | halaman=${pageErrors.join(' ~ ') || '-'}`,
+        );
+      }
+
+      await addItem(page, 'Barang Uji Login', 'dibuat saat uji login username');
+      includes(
+        await page.$eval('.item', (node) => node.textContent),
+        'Ditambahkan oleh uitest',
+        'nama pengguna tampil di daftar barang',
+      );
+      const listed = await api('/api/items');
+      is(listed.body.items[0].added_by, 'uitest', 'added_by tersimpan di server');
+
+      await page.evaluate(() => { location.hash = '#/profil'; });
+      await page.waitForSelector('.auth__title', { timeout: 5000 });
+      includes(
+        await page.$eval('.auth__card', (node) => node.textContent),
+        'uitest',
+        'profil menampilkan nama pengguna',
+      );
+      ok(pageErrors.length === 0, `tanpa kesalahan halaman (${pageErrors[0] || '-'})`);
+    } finally {
+      await page.close().catch(() => {});
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Tests — boot
 // ---------------------------------------------------------------------------
 
@@ -718,6 +867,7 @@ async function run() {
   sweepChrome();
   console.log(`Menjalankan server uji pada ${BASE}…`);
   await startServer();
+  if (USE_VERCEL) await ensureSession();
   browser = await puppeteer.launch({
     headless: !HEADED,
     // This host runs inside proot: when Chrome fans out too far, syscall

@@ -149,7 +149,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
 
 #[derive(Deserialize)]
 struct Credentials {
-    email: String,
+    username: String,
     password: String,
 }
 
@@ -158,20 +158,26 @@ struct RefreshBody {
     refresh_token: String,
 }
 
-fn clean_email(email: &str) -> Result<String, ApiError> {
-    let email = email.trim().to_lowercase();
-    if !email.contains('@') || email.len() < 5 || email.len() > 320 {
-        return Err(ApiError::bad_request("Alamat email tidak valid."));
+fn clean_username(username: &str) -> Result<String, ApiError> {
+    let username = username.trim();
+    let valid = !username.is_empty()
+        && username.len() <= 24
+        && username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && username.chars().count() >= 3;
+    if !valid {
+        return Err(ApiError::bad_request(
+            "Nama pengguna 3–24 karakter (huruf, angka, - atau _).",
+        ));
     }
-    Ok(email)
+    Ok(username.to_string())
 }
 
 fn clean_password(password: &str) -> Result<String, ApiError> {
-    if password.len() < 8 {
-        return Err(ApiError::bad_request("Kata sandi minimal 8 karakter."));
-    }
-    if password.len() > 200 {
-        return Err(ApiError::bad_request("Kata sandi terlalu panjang."));
+    let valid = password.len() == 5 && password.bytes().all(|b| b.is_ascii_digit());
+    if !valid {
+        return Err(ApiError::bad_request("Kata sandi harus tepat 5 angka."));
     }
     Ok(password.to_string())
 }
@@ -185,9 +191,9 @@ async fn auth_login(
             "Mode lokal tidak memakai login. Aplikasi langsung terbuka.",
         ));
     }
-    let email = clean_email(&body.email)?;
+    let username = clean_username(&body.username)?;
     let password = clean_password(&body.password)?;
-    let value = state.auth.login(&email, &password).await?;
+    let value = state.auth.login(&username, &password).await?;
     Ok(Json(value))
 }
 
@@ -198,9 +204,9 @@ async fn auth_signup(
     if !state.auth.uses_supabase() {
         return Err(ApiError::bad_request("Mode lokal tidak memakai pendaftaran."));
     }
-    let email = clean_email(&body.email)?;
+    let username = clean_username(&body.username)?;
     let password = clean_password(&body.password)?;
-    let value = state.auth.signup(&email, &password).await?;
+    let value = state.auth.signup(&username, &password).await?;
     Ok(Json(value))
 }
 
@@ -217,7 +223,9 @@ async fn auth_me(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = current_user(&state, &headers).await?;
-    Ok(Json(json!({ "user": { "id": user.id, "email": user.email } })))
+    Ok(Json(
+        json!({ "user": { "id": user.id, "username": user.username } }),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -262,6 +270,7 @@ async fn create_item(
     let item = InventoryItem {
         id: uuid::Uuid::new_v4().to_string(),
         user_id: user.id.clone(),
+        added_by: user.username.clone(),
         name,
         description,
         expiration_date: metadata.expiration_date.clone(),

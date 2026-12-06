@@ -1,10 +1,11 @@
-/** Sign-in / sign-up screen, used only when Supabase auth is configured. */
+/** Layar masuk/daftar: nama pengguna + kata sandi tepat 5 angka. */
 
 import { h } from '../ui/dom.js';
-import { icon } from '../ui/icons.js';
-import { notify } from '../ui/overlay.js';
 import { api } from '../core/api.js';
 import { app } from '../core/app.js';
+
+const USERNAME_RE = /^[A-Za-z0-9_-]{3,24}$/;
+const PASSWORD_RE = /^\d{5}$/;
 
 let mode = 'login';
 let viewRoot = null;
@@ -18,16 +19,17 @@ function switchMode(next) {
 
 function buildCard() {
   const login = mode === 'login';
-  const emailId = `auth-email-${Date.now()}`;
+  const userId = `auth-user-${Date.now()}`;
   const passId = `auth-pass-${Date.now()}`;
   const errorLine = h('p.field__error', { role: 'alert' });
 
-  const email = h('input.input', {
-    id: emailId,
-    name: 'email',
-    type: 'email',
-    autocomplete: 'email',
-    placeholder: 'nama@email.com',
+  const username = h('input.input', {
+    id: userId,
+    name: 'username',
+    type: 'text',
+    autocomplete: 'username',
+    placeholder: 'huruf, angka, - atau _',
+    spellcheck: 'false',
     required: true,
   });
 
@@ -35,9 +37,11 @@ function buildCard() {
     id: passId,
     name: 'password',
     type: 'password',
+    inputmode: 'numeric',
     autocomplete: login ? 'current-password' : 'new-password',
-    placeholder: 'Minimal 8 karakter',
-    minlength: '8',
+    placeholder: '5 angka',
+    maxlength: '5',
+    pattern: '[0-9]{5}',
     required: true,
   });
 
@@ -52,15 +56,15 @@ function buildCard() {
         event.preventDefault();
         if (submitButton.disabled) return;
         errorLine.textContent = '';
-        const emailValue = email.value.trim();
+        const usernameValue = username.value.trim();
         const passwordValue = password.value;
-        if (!emailValue.includes('@')) {
-          errorLine.textContent = 'Alamat email tidak valid.';
-          email.focus();
+        if (!USERNAME_RE.test(usernameValue)) {
+          errorLine.textContent = 'Nama pengguna 3–24 karakter (huruf, angka, - atau _).';
+          username.focus();
           return;
         }
-        if (passwordValue.length < 8) {
-          errorLine.textContent = 'Kata sandi minimal 8 karakter.';
+        if (!PASSWORD_RE.test(passwordValue)) {
+          errorLine.textContent = 'Kata sandi harus tepat 5 angka.';
           password.focus();
           return;
         }
@@ -69,15 +73,8 @@ function buildCard() {
         submitButton.textContent = login ? 'Memeriksa…' : 'Membuat akun…';
         try {
           const payload = login
-            ? await api.login(emailValue, passwordValue)
-            : await api.signup(emailValue, passwordValue);
-
-          if (!login && payload && !payload.access_token) {
-            notify.ok('Cek email Anda', 'Konfirmasi akun melalui tautan di email, lalu masuk.');
-            switchMode('login');
-            return;
-          }
-
+            ? await api.login(usernameValue, passwordValue)
+            : await api.signup(usernameValue, passwordValue);
           const user = (payload && payload.user) || (await api.me());
           if (typeof app.onAuthenticated === 'function') {
             app.onAuthenticated(user);
@@ -91,13 +88,15 @@ function buildCard() {
     },
   },
     h('div.field', {},
-      h('label.field__label', { for: emailId }, 'Email'),
-      email,
+      h('label.field__label', { for: userId }, 'Nama pengguna'),
+      username,
     ),
     h('div.field', {},
       h('label.field__label', { for: passId }, 'Kata sandi'),
       password,
-      h('p.field__hint', {}, login ? 'Masukkan kata sandi akun Anda.' : 'Gunakan minimal 8 karakter.'),
+      h('p.field__hint', {}, login
+        ? 'Masukkan kata sandi 5 angka akun Anda.'
+        : 'Tepat 5 angka, mudah diingat.'),
     ),
     errorLine,
     submitButton,
@@ -117,15 +116,15 @@ function buildCard() {
     h('h1.auth__title', {}, login ? 'Masuk ke inventaris' : 'Buat akun'),
     h('p.auth__sub', {},
       login
-        ? 'Inventaris Anda tersimpan aman dan hanya bisa dibuka oleh akun ini.'
-        : 'Satu akun untuk semua barang: makanan, obat, alat, elektronik, dan stok usaha.'),
+        ? 'Inventaris bersama: barang dari semua akun terlihat di sini.'
+        : 'Pilih nama pengguna dan kata sandi 5 angka — langsung selesai, tanpa email.'),
     form,
     h('p.auth__switch', {},
       login ? 'Belum punya akun? ' : 'Sudah punya akun? ',
       h('button', {
         type: 'button',
         on: { click: () => switchMode(login ? 'signup' : 'login') },
-      }, login ? 'Buat akun' : 'Masuk'),
+      }, login ? 'Daftar' : 'Masuk'),
     ),
   );
 }

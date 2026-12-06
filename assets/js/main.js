@@ -20,6 +20,7 @@ import { initials } from './core/format.js';
 
 import * as inventory from './modules/inventory.js';
 import * as auth from './modules/auth.js';
+import * as profile from './modules/profile.js';
 
 // ---------------------------------------------------------------------------
 // Boot overlay
@@ -54,13 +55,16 @@ function setBoot({ message, error = false, done = false, detail = '' }) {
 
 function updateAccount() {
   const box = $('#account');
+  const profilLink = document.querySelector('.nav__link[data-route="profil"]');
+  if (profilLink) profilLink.hidden = !isSupabaseAuth();
   if (!box) return;
   if (app.user && isSupabaseAuth()) {
     box.hidden = false;
-    const email = $('#account-email');
+    const label = $('#account-email');
     const avatar = $('#account-avatar');
-    if (email) email.textContent = app.user.email || '';
-    if (avatar) avatar.textContent = initials(app.user.email);
+    const name = app.user.username || '';
+    if (label) label.textContent = name;
+    if (avatar) avatar.textContent = initials(name);
   } else {
     box.hidden = true;
   }
@@ -146,6 +150,13 @@ function registerRoutes() {
       queueMicrotask(() => navigate('inventaris', { replace: true }));
       return h('div');
     },
+  });
+
+  route('profil', {
+    title: 'Profil',
+    render: () => profile.render(),
+    onMount: () => profile.onMount(),
+    cleanup: () => profile.cleanup(),
   });
 }
 
@@ -235,14 +246,14 @@ async function boot() {
       setUser(null);
     }
   } else {
-    setUser({ id: 'local-user', email: 'Mode lokal' });
+    setUser({ id: 'local-user', username: null });
   }
 
   updateAccount();
   app.onAuthenticated = (user) => {
     setUser(user);
     updateAccount();
-    notify.ok('Berhasil masuk', user && user.email ? user.email : 'Selamat datang.');
+    notify.ok('Berhasil masuk', user && user.username ? user.username : 'Selamat datang.');
     navigate('inventaris', { replace: true });
   };
   app.onSignedOut = () => {

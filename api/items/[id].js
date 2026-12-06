@@ -5,7 +5,7 @@
 
 const {
   ApiError, analyze, handler, hydrate, json, normalizeText, nowIso,
-  readBody, rest, todayIso,
+  readBody, requireUser, rest, todayIso,
 } = require('../../lib/api');
 
 function itemId(req) {
@@ -23,6 +23,7 @@ async function findItem(id) {
 
 module.exports = handler({
   PATCH: async (req, res) => {
+    await requireUser(req);
     const id = itemId(req);
     const existing = await findItem(id);
     if (!existing) throw ApiError.notFound('Barang tidak ditemukan.');
@@ -46,6 +47,7 @@ module.exports = handler({
   },
 
   DELETE: async (req, res) => {
+    await requireUser(req);
     const id = itemId(req);
     const rows = await rest('DELETE', 'inventory_items', {
       query: { select: '*', id: `eq.${id}` },

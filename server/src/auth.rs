@@ -1,26 +1,25 @@
 use crate::config::{Config, SupabaseConfig};
 use crate::error::ApiError;
+use chrono::{SecondsFormat, Utc};
 use reqwest::Client;
-use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+/// Masa berlaku sesi login, sama dengan `SESSION_TTL_MS` di lib/api.js.
+const SESSION_TTL_DAYS: i64 = 30;
 
 #[derive(Clone, Debug)]
 pub struct User {
     pub id: String,
-    pub email: String,
+    /// Nama pengguna pada mode username; `None` pada mode lokal.
+    pub username: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct AuthService {
     http: Client,
     supabase: Option<SupabaseConfig>,
-}
-
-#[derive(Deserialize)]
-struct SupabaseUser {
-    id: String,
-    #[serde(default)]
-    email: String,
 }
 
 impl AuthService {
@@ -35,9 +34,11 @@ impl AuthService {
         }
     }
 
+    /// `username` bila Supabase terisi (login nama pengguna + 5 angka wajib),
+    /// `local` bila tidak — sama dengan `publicConfig()` di lib/api.js.
     pub fn mode(&self) -> &'static str {
         if self.supabase.is_some() {
-            "supabase"
+            "username"
         } else {
             "local"
         }
@@ -57,104 +58,263 @@ impl AuthService {
         url.trim_end_matches('/').to_string()
     }
 
-    /// Verifies a Supabase access token. In local mode there is one local user
-    /// and the browser does not need to sign in.
-    pub async fn verify(&self, token: Option<&str>) -> Result<User, ApiError> {
-        let Some(sb) = self.supabase.as_ref() else {
-            return Ok(User {
-                id: "local-user".into(),
-                email: "Mode lokal".into(),
-            });
-        };
+    fn now_millis() -> String {
+        Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+    }
 
-        let token = token
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .ok_or_else(|| ApiError::unauthorized("Sesi tidak ditemukan. Silakan masuk kembali."))?;
+    /// `salt:sha256(salt:password)` — identik dengan `hashPassword()` di lib/api.js.
+    fn hash_password(password: &str, salt: &str) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(format!("{salt}:{password}"));
+        let digest = hasher.finalize();
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{salt}:{hex}")
+    }
 
+    fn verify_password(password: &str, stored: &str) -> bool {
+        match stored.split_once(':') {
+            Some((salt, _)) => Self::hash_password(password, salt) == stored,
+            None => false,
+        }
+    }
+
+    async fn rest_get(
+        &self,
+        sb: &SupabaseConfig,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<Value, ApiError> {
+        let mut url = reqwest::Url::parse(&format!("{}/rest/v1/{}", Self::base(&sb.url), path))
+            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            for (key, value) in query {
+                pairs.append_pair(key, value);
+            }
+        }
         let response = self
             .http
-            .get(format!("{}/auth/v1/user", Self::base(&sb.url)))
+            .get(url.as_str())
             .header("apikey", &sb.anon_key)
-            .bearer_auth(token)
+            .bearer_auth(&sb.anon_key)
+            .header("Accept", "application/json")
             .send()
             .await
             .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
-
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(ApiError::unauthorized("Sesi kedaluwarsa. Silakan masuk kembali."));
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(ApiError::unauthorized(
+                "Sesi tidak berhak mengakses data ini.",
+            ));
         }
-        if !response.status().is_success() {
-            let status = response.status();
+        if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             return Err(ApiError::upstream(format!(
-                "Verifikasi sesi gagal ({status}): {}",
+                "Supabase menolak permintaan ({status}): {}",
                 body.chars().take(180).collect::<String>()
             )));
         }
-
-        let user: SupabaseUser = response
-            .json()
+        response
+            .json::<Value>()
             .await
-            .map_err(|e| ApiError::upstream(format!("Respons pengguna Supabase tidak valid: {e}")))?;
-        Ok(User {
-            id: user.id,
-            email: user.email,
-        })
+            .map_err(|e| ApiError::upstream(format!("Respons Supabase tidak valid: {e}")))
     }
 
-    async fn auth_post(&self, path: &str, body: Value) -> Result<Value, ApiError> {
-        let sb = self.sb()?;
+    async fn rest_post(
+        &self,
+        sb: &SupabaseConfig,
+        path: &str,
+        body: Value,
+        conflict: &'static str,
+    ) -> Result<Value, ApiError> {
+        let url = format!("{}/rest/v1/{}", Self::base(&sb.url), path);
         let response = self
             .http
-            .post(format!("{}{}", Self::base(&sb.url), path))
+            .post(url)
             .header("apikey", &sb.anon_key)
+            .bearer_auth(&sb.anon_key)
+            .header("Accept", "application/json")
+            .header("Prefer", "return=representation")
             .json(&body)
             .send()
             .await
             .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
-
         let status = response.status();
-        let value: Value = response.json().await.unwrap_or_else(|_| json!({}));
-        if status.is_success() {
-            return Ok(value);
-        }
-
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::BAD_REQUEST {
-            return Err(ApiError::unauthorized(
-                "Email atau kata sandi tidak cocok, atau email belum dikonfirmasi.",
+        if status == reqwest::StatusCode::CONFLICT {
+            return Err(ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "conflict",
+                conflict,
             ));
         }
-        let detail = value
-            .get("msg")
-            .or_else(|| value.get("error_description"))
-            .or_else(|| value.get("message"))
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(ApiError::unauthorized(
+                "Sesi tidak berhak mengakses data ini.",
+            ));
+        }
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(ApiError::upstream(format!(
+                "Supabase menolak permintaan ({status}): {}",
+                body.chars().take(180).collect::<String>()
+            )));
+        }
+        response
+            .json::<Value>()
+            .await
+            .map_err(|e| ApiError::upstream(format!("Respons Supabase tidak valid: {e}")))
+    }
+
+    /// Token sesi → pengguna; `None` bila tidak dikenal atau kedaluwarsa.
+    async fn session_user(&self, token: &str) -> Result<Option<User>, ApiError> {
+        let sb = self.sb()?;
+        let rows = self
+            .rest_get(
+                sb,
+                "app_sessions",
+                &[
+                    ("select", "expires_at,app_users(id,username)".to_string()),
+                    ("token", format!("eq.{token}")),
+                    ("expires_at", format!("gt.{}", Self::now_millis())),
+                    ("limit", "1".to_string()),
+                ],
+            )
+            .await?;
+        let embed = rows
+            .as_array()
+            .and_then(|list| list.first())
+            .and_then(|row| row.get("app_users"))
+            .filter(|value| !value.is_null());
+        Ok(embed.and_then(|value| {
+            Some(User {
+                id: value.get("id")?.as_str()?.to_string(),
+                username: value.get("username")?.as_str().map(str::to_string),
+            })
+        }))
+    }
+
+    /// Verifikasi token sesi. Mode lokal punya satu pengguna tetap dan
+    /// peramban tidak perlu masuk.
+    pub async fn verify(&self, token: Option<&str>) -> Result<User, ApiError> {
+        if self.supabase.is_none() {
+            return Ok(User {
+                id: "local-user".into(),
+                username: None,
+            });
+        }
+        let token = token
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| ApiError::unauthorized("Sesi tidak ditemukan. Silakan masuk kembali."))?;
+        self.session_user(token)
+            .await?
+            .ok_or_else(|| ApiError::unauthorized("Sesi kedaluwarsa. Silakan masuk kembali."))
+    }
+
+    async fn create_session(&self, sb: &SupabaseConfig, user_id: &str) -> Result<String, ApiError> {
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let expires_at = (Utc::now() + chrono::Duration::days(SESSION_TTL_DAYS))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        self.rest_post(
+            sb,
+            "app_sessions",
+            json!({
+                "token": token,
+                "user_id": user_id,
+                "created_at": Self::now_millis(),
+                "expires_at": expires_at,
+            }),
+            "Sesi gagal dibuat.",
+        )
+        .await?;
+        Ok(token)
+    }
+
+    fn session_value(user: &User, token: &str) -> Value {
+        json!({
+            "access_token": token,
+            "refresh_token": token,
+            "user": { "id": user.id, "username": user.username },
+        })
+    }
+
+    pub async fn login(&self, username: &str, password: &str) -> Result<Value, ApiError> {
+        let sb = self.sb()?;
+        let rows = self
+            .rest_get(
+                sb,
+                "app_users",
+                &[
+                    ("select", "id,username,password_hash".to_string()),
+                    ("username", format!("eq.{username}")),
+                    ("limit", "1".to_string()),
+                ],
+            )
+            .await?;
+        let row = rows
+            .as_array()
+            .and_then(|list| list.first())
+            .ok_or_else(|| ApiError::unauthorized("Nama pengguna atau kata sandi salah."))?;
+        let stored = row
+            .get("password_hash")
             .and_then(Value::as_str)
-            .unwrap_or("Permintaan autentikasi ditolak.");
-        Err(ApiError::upstream(format!("{detail} ({status})")))
+            .unwrap_or_default();
+        if !Self::verify_password(password, stored) {
+            return Err(ApiError::unauthorized(
+                "Nama pengguna atau kata sandi salah.",
+            ));
+        }
+        let user = User {
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            username: row
+                .get("username")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        };
+        let token = self.create_session(sb, &user.id).await?;
+        Ok(Self::session_value(&user, &token))
     }
 
-    pub async fn login(&self, email: &str, password: &str) -> Result<Value, ApiError> {
-        self.auth_post(
-            "/auth/v1/token?grant_type=password",
-            json!({ "email": email, "password": password }),
-        )
-        .await
-    }
-
-    pub async fn signup(&self, email: &str, password: &str) -> Result<Value, ApiError> {
-        self.auth_post(
-            "/auth/v1/signup",
-            json!({ "email": email, "password": password }),
-        )
-        .await
+    pub async fn signup(&self, username: &str, password: &str) -> Result<Value, ApiError> {
+        let sb = self.sb()?;
+        let id = Uuid::new_v4().to_string();
+        let salt = Uuid::new_v4().simple().to_string();
+        let rows = self
+            .rest_post(
+                sb,
+                "app_users",
+                json!({
+                    "id": id,
+                    "username": username,
+                    "password_hash": Self::hash_password(password, &salt),
+                    "created_at": Self::now_millis(),
+                }),
+                "Nama pengguna sudah dipakai.",
+            )
+            .await?;
+        let user = User {
+            id: rows
+                .as_array()
+                .and_then(|list| list.first())
+                .and_then(|row| row.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or(id),
+            username: Some(username.to_string()),
+        };
+        let token = self.create_session(sb, &user.id).await?;
+        Ok(Self::session_value(&user, &token))
     }
 
     pub async fn refresh(&self, refresh_token: &str) -> Result<Value, ApiError> {
-        self.auth_post(
-            "/auth/v1/token?grant_type=refresh_token",
-            json!({ "refresh_token": refresh_token }),
-        )
-        .await
+        let user = self
+            .session_user(refresh_token)
+            .await?
+            .ok_or_else(|| ApiError::unauthorized("Sesi kedaluwarsa. Silakan masuk kembali."))?;
+        Ok(Self::session_value(&user, refresh_token))
     }
 }

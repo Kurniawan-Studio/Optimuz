@@ -32,7 +32,9 @@ artinya tidak jelas, tanggal itu ditandai *belum dikonfirmasi*, bukan ditebak.
   dikonfirmasi.
 - **Deteksi konflik**: kedaluwarsa sebelum tanggal beli, garansi sebelum
   pembelian, garansi sudah berakhir, atau tahun yang tidak masuk akal.
-- **Auth + penyimpanan Supabase** dengan RLS; kunci rahasia hanya di server.
+- **Auth + penyimpanan Supabase** dengan RLS; login nama pengguna + kata
+  sandi 5 angka, setiap barang mencatat siapa yang menambahkannya; kunci
+  rahasia hanya di server.
 
 ---
 
@@ -62,7 +64,7 @@ Peramban (HTML/CSS/JS tanpa framework)
 Server Rust (Axum)
    ├── /api/items        validasi + CRUD
    ├── /api/preview      analisis deterministik untuk pratinjau
-   ├── /api/auth/*       proxy login/signup/refresh Supabase
+   ├── /api/auth/*       login/signup/refresh username (app_users + app_sessions)
    └── /api/config       status publik (tanpa rahasia)
         │
         ├── optimus-engine (Rust, native + WebAssembly)
@@ -74,7 +76,7 @@ Server Rust (Axum)
         │     └── status.rs      status kedaluwarsa deterministik
         │
         └── Supabase / file store
-              └── RLS: auth.uid() = user_id
+              └── RLS anon terbuka + kolom added_by (penambah barang)
 ```
 
 Modul Rust yang sama dikompilasi ke WebAssembly untuk pratinjau instan saat
@@ -220,11 +222,11 @@ AI, model, atau API key.
 | --- | --- | --- |
 | `GET` | `/api/health` | Status server |
 | `GET` | `/api/config` | Konfigurasi publik tanpa rahasia |
-| `POST` | `/api/auth/login` | Proxy login Supabase |
-| `POST` | `/api/auth/signup` | Proxy pendaftaran |
+| `POST` | `/api/auth/login` | Login nama pengguna + 5 angka |
+| `POST` | `/api/auth/signup` | Daftar akun, langsung jadi sesi |
 | `POST` | `/api/auth/refresh` | Perbarui token akses |
 | `GET` | `/api/auth/me` | Verifikasi token dan ambil pengguna |
-| `GET` | `/api/items` | Daftar barang milik pengguna |
+| `GET` | `/api/items` | Daftar seluruh inventaris (butuh sesi) |
 | `POST` | `/api/items` | Analisis + simpan barang |
 | `PATCH` | `/api/items/{id}` | Analisis ulang + perbarui |
 | `DELETE` | `/api/items/{id}` | Hapus barang |
@@ -246,7 +248,7 @@ server Rust — rangkaian uji yang sama lulus di keduanya.
 1. Buka [supabase.com](https://supabase.com) → **New project**.
 2. Catat **Project URL** dan **anon public key** di *Project Settings → API*.
 3. Buka **SQL Editor**, tempel seluruh isi `server/supabase/schema-open.sql`
-   (inventaris bersama, tanpa login, dimulai kosong), lalu **Run**.
+   (inventaris bersama + akun username, dimulai kosong), lalu **Run**.
 
 **2. Isi variabel lingkungan di Vercel:**
 
@@ -269,7 +271,7 @@ Rust, SQL, data, dan log agar tidak ikut terpublikasi.
 
 ```bash
 curl https://<domain>.vercel.app/api/health
-# {"ok":true,"storage":"supabase","auth":"local","engine":"rust",...}
+# {"ok":true,"storage":"supabase","auth":"username","engine":"rust",...}
 ```
 
 Kalau `storage` bernilai `unconfigured`, variabel lingkungan belum terisi atau

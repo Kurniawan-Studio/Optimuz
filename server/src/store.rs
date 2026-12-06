@@ -153,7 +153,7 @@ impl SupabaseStore {
 
     async fn list(
         &self,
-        user: &User,
+        _user: &User,
         token: &str,
         query: Option<&str>,
     ) -> Result<Vec<InventoryItem>, ApiError> {
@@ -162,7 +162,6 @@ impl SupabaseStore {
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("select", "*");
-            pairs.append_pair("user_id", &format!("eq.{}", user.id));
             pairs.append_pair("order", "created_at.desc");
             if let Some(q) = query.map(str::trim).filter(|q| !q.is_empty()) {
                 let safe: String = q
@@ -186,14 +185,13 @@ impl SupabaseStore {
         Self::decode_items(response).await
     }
 
-    async fn get(&self, user: &User, token: &str, id: &str) -> Result<InventoryItem, ApiError> {
+    async fn get(&self, _user: &User, token: &str, id: &str) -> Result<InventoryItem, ApiError> {
         let mut url = reqwest::Url::parse(&self.rest_url("inventory_items"))
             .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("select", "*");
             pairs.append_pair("id", &format!("eq.{id}"));
-            pairs.append_pair("user_id", &format!("eq.{}", user.id));
             pairs.append_pair("limit", "1");
         }
         let rows = Self::decode_items(
@@ -259,9 +257,9 @@ impl SupabaseStore {
             token,
             json!({
                 "id": item.id,
-                "user_id": item.user_id,
                 "name": item.name,
                 "description": item.description,
+                "added_by": item.added_by,
                 "extracted_metadata": item.extracted_metadata,
                 "expiration_date": item.expiration_date,
                 "created_at": item.created_at,
@@ -274,7 +272,7 @@ impl SupabaseStore {
 
     async fn update(
         &self,
-        user: &User,
+        _user: &User,
         token: &str,
         item: &InventoryItem,
     ) -> Result<InventoryItem, ApiError> {
@@ -284,7 +282,6 @@ impl SupabaseStore {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("select", "*");
             pairs.append_pair("id", &format!("eq.{}", item.id));
-            pairs.append_pair("user_id", &format!("eq.{}", user.id));
         }
         let payload = json!({
             "name": item.name,
@@ -307,13 +304,12 @@ impl SupabaseStore {
             .ok_or_else(|| ApiError::not_found("Barang tidak ditemukan."))
     }
 
-    async fn delete(&self, user: &User, token: &str, id: &str) -> Result<(), ApiError> {
+    async fn delete(&self, _user: &User, token: &str, id: &str) -> Result<(), ApiError> {
         let mut url = reqwest::Url::parse(&self.rest_url("inventory_items"))
             .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("id", &format!("eq.{id}"));
-            pairs.append_pair("user_id", &format!("eq.{}", user.id));
         }
         let response = self
             .request(reqwest::Method::DELETE, url.as_str(), token)

@@ -158,7 +158,11 @@ pub struct StatusReport {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct InventoryItem {
     pub id: String,
+    #[serde(default)]
     pub user_id: String,
+    /// Nama pengguna yang menambah barang; `None` pada mode lokal.
+    #[serde(default)]
+    pub added_by: Option<String>,
     pub name: String,
     pub description: String,
     #[serde(default)]

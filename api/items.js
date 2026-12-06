@@ -1,9 +1,10 @@
 /**
  * Daftar dan pembuatan barang.
  *
- * Inventaris bersama tanpa login: setiap pengunjung melihat dan mengubah
- * koleksi yang sama, dan tidak ada baris milik pengguna yang perlu disaring —
- * itulah mengapa skema terbuka tidak punya kolom `user_id`.
+ * Inventaris tetap UNIVERSAL: setiap akun melihat dan mengubah koleksi yang
+ * sama (tidak ada baris per pengguna untuk disaring). Yang membedakan barang
+ * adalah kolom `added_by` — nama pengguna yang menambahkannya. Di mode
+ * username permintaan wajib membawa token sesi; mode lokal tetap terbuka.
  */
 'use strict';
 
@@ -11,7 +12,7 @@ const crypto = require('crypto');
 
 const {
   ApiError, analyze, handler, hydrate, json, normalizeText, nowIso,
-  readBody, rest, safeSearchTerm, todayIso,
+  readBody, requireUser, rest, safeSearchTerm, todayIso,
 } = require('../lib/api');
 
 async function listItems(req) {
@@ -24,9 +25,13 @@ async function listItems(req) {
 }
 
 module.exports = handler({
-  GET: async (req, res) => json(res, 200, { items: await listItems(req) }),
+  GET: async (req, res) => {
+    await requireUser(req);
+    json(res, 200, { items: await listItems(req) });
+  },
 
   POST: async (req, res) => {
+    const user = await requireUser(req);
     const body = await readBody(req);
     const { name, description } = normalizeText(body);
     const metadata = analyze(name, description, todayIso());
@@ -35,6 +40,7 @@ module.exports = handler({
       id: crypto.randomUUID(),
       name,
       description,
+      added_by: user.username || null,
       expiration_date: metadata.expiration_date || null,
       extracted_metadata: metadata,
       created_at: now,

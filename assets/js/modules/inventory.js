@@ -162,6 +162,7 @@ function itemMeta(item) {
   } else if (meta.ambiguous_dates && meta.ambiguous_dates.length) {
     parts.push(`Tanggal belum jelas: ${formatDate(meta.ambiguous_dates[0])}`);
   }
+  if (item.added_by) parts.push(`Ditambahkan oleh ${item.added_by}`);
   return parts;
 }
 
@@ -188,6 +189,7 @@ function openDetail(item) {
     ['Kondisi', meta.condition || 'Tidak disebutkan'],
     ['Garansi', meta.warranty_until ? formatDateLong(meta.warranty_until) : 'Tidak ada'],
     ['Tanggal beli', meta.purchase_date ? formatDateLong(meta.purchase_date) : 'Tidak ada'],
+    ['Ditambahkan oleh', item.added_by || 'Tidak dicatat'],
     ['Ditambahkan', formatDate(String(item.created_at || '').slice(0, 10)) || '—'],
   ];
 
