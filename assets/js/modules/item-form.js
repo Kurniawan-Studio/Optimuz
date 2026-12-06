@@ -53,7 +53,7 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
 
   function renderPreviewEmpty(message) {
     preview.replaceChildren(
-      h('div.preview__title', {}, 'Pratinjau mesin Rust'),
+      h('div.preview__title', {}, 'Pratinjau'),
       h('p.preview__empty', {}, message),
     );
   }
@@ -93,13 +93,13 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
         ? h('div.preview__meta', {}, ...details.map((item) => h('span.chip-mini', {}, item)))
         : null;
       preview.replaceChildren(...[
-        h('div.preview__title', {}, 'Pratinjau mesin Rust'),
+        h('div.preview__title', {}, 'Pratinjau'),
         body,
         detailLine,
         warnings.length ? h('p.preview__empty', {}, warnings[0]) : null,
       ].filter(Boolean));
     } catch {
-      renderPreviewEmpty('Pratinjau lokal belum siap. Barang tetap dapat disimpan dan dianalisis oleh server.');
+      renderPreviewEmpty('Pratinjau belum siap. Barang tetap bisa disimpan.');
     }
   }
 
@@ -173,14 +173,13 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
       descInput,
       h('p.field__hint', {},
         'Sertakan tanggal, jumlah, lokasi, atau nomor seri bila ada. '
-        + 'Mesin Rust tidak akan mengarang tanggal yang tidak Anda tulis.'),
+        + 'Tanggal hanya muncul bila Anda menuliskannya.'),
     ),
     preview,
     h('div.form__note', {},
       icon('spark', { size: 16 }),
       h('span', {},
-        'Analisis 100% Rust deterministik. Tidak ada API key, model eksternal, '
-        + 'atau data yang dikirim keluar server.'),
+        'Semua isi hanya tersimpan di inventaris Anda.'),
     ),
     errorLine,
   );

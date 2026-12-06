@@ -203,12 +203,12 @@ function openDetail(item) {
         badge(item),
         h('small', {}, statusOf(item) === 'no_expiry'
           ? 'Barang tetap tersimpan tanpa tanggal.'
-          : 'Dihitung oleh mesin Rust.'),
+          : 'Tanggal dihitung dari tulisan Anda.'),
       ),
     ),
 
     h('div', {},
-      h('h4', {}, 'Detail terstruktur'),
+      h('h4', {}, 'Detail'),
       h('div.meta-grid', {}, ...cells.map(([label, value]) => h('div.meta', {},
         h('span.meta__label', {}, label),
         h('span.meta__value', {}, value),
@@ -237,7 +237,7 @@ function openDetail(item) {
 
     warnings.length
       ? h('div', {},
-          h('h4', {}, 'Catatan analisis'),
+          h('h4', {}, 'Catatan'),
           h('ul.warnlist', {}, ...warnings.map((warning) => h('li', {}, warning))),
         )
       : null,
@@ -367,7 +367,7 @@ function renderList() {
       icon('error', { size: 18 }),
       h('div', {},
         h('div.alert__title', {}, 'Inventaris gagal dimuat'),
-        h('div', {}, state.error.message || 'Server tidak merespons.'),
+        h('div', {}, state.error.message || 'Coba lagi.'),
         h('button.btn.btn--sm', {
           type: 'button',
           style: { marginTop: '10px' },
@@ -385,7 +385,7 @@ function renderList() {
       h('div.empty__title', {}, hasItems ? 'Tidak ada barang yang cocok' : 'Inventaris masih kosong'),
       h('p.empty__text', {}, hasItems
         ? 'Ubah kata pencarian atau pilih filter lain.'
-        : 'Tambahkan barang pertama. Mesin Rust membaca deskripsi dan menyusun detailnya untuk Anda.'),
+        : 'Tambahkan barang pertama. Tulis nama dan deskripsi, detailnya tersusun sendiri.'),
       hasItems
         ? h('button.btn', {
             type: 'button',
@@ -445,7 +445,7 @@ export function refreshInventory() {
 export function render() {
   if (requiresLogin()) {
     return h('div.empty', {},
-      h('div.empty__title', {}, 'Sesi diperlukan'),
+      h('div.empty__title', {}, 'Masuk diperlukan'),
       h('p.empty__text', {}, 'Masuk untuk membuka inventaris Anda.'),
     );
   }
@@ -457,8 +457,8 @@ export function render() {
       h('span.eyebrow', {}, 'Inventaris'),
       h('h1', {}, 'Semua barang, satu tempat.'),
       h('p.lede', {},
-        'Tulis nama dan deskripsi. Mesin Rust deterministik membaca tanggal, jumlah, '
-        + 'kategori, dan lokasi tanpa mengarang data.'),
+        'Tulis nama dan deskripsi. Tanggal, jumlah, kategori, dan lokasi '
+        + 'terbaca otomatis dari tulisan Anda.'),
     ),
     h('div.page-head__actions', {},
       h('button.btn.btn--primary', { type: 'button', on: { click: addItem } },

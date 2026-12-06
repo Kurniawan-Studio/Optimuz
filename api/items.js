@@ -51,7 +51,7 @@ module.exports = handler({
       body: draft,
     });
     const saved = rows[0];
-    if (!saved) throw ApiError.internal('Supabase tidak mengembalikan barang yang tersimpan.');
+    if (!saved) throw ApiError.internal('Barang tidak tersimpan. Coba lagi.');
     json(res, 201, {
       item: hydrate(saved),
       analysis: { engine: 'rust', deterministic: true },

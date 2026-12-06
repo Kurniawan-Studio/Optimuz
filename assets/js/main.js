@@ -11,7 +11,7 @@ import { $, h } from './ui/dom.js';
 import { icon } from './ui/icons.js';
 import { notify, confirmDialog, announce } from './ui/overlay.js';
 import { startRouter, navigate, route, refresh } from './core/router.js';
-import { loadEngine, onEngineState } from './core/wasm.js';
+import { loadEngine } from './core/wasm.js';
 import { api, tokenStore } from './core/api.js';
 import {
   app, setConfig, setUser, isSupabaseAuth, requiresLogin,
@@ -96,21 +96,6 @@ function wireShell() {
       notify.info('Anda sudah keluar', 'Sampai jumpa lagi.');
     });
   }
-
-  const chip = $('#engine-chip');
-  if (chip) {
-    onEngineState(({ state, error }) => {
-      chip.dataset.state = state;
-      const label = chip.querySelector('.enginechip__label');
-      if (label) {
-        label.textContent = state === 'ready' ? 'Mesin siap'
-          : state === 'error' ? 'Mesin gagal' : 'Memuat mesin';
-      }
-      chip.title = state === 'error' && error
-        ? error.message
-        : 'Mesin analisis Rust → WebAssembly';
-    });
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -175,7 +160,7 @@ async function fetchConfigWithRetry(onProgress, attempts = 3) {
   let lastError = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     if (attempt > 1 && onProgress) {
-      onProgress(`Menghubungi server inventaris… (percobaan ${attempt}/${attempts})`);
+      onProgress(`Menyambungkan… (percobaan ${attempt}/${attempts})`);
     }
     try {
       return await api.config();
@@ -200,14 +185,14 @@ async function boot() {
     retry.addEventListener('click', () => window.location.reload());
   }
 
-  setBoot({ message: 'Memuat mesin analisis…' });
+  setBoot({ message: 'Menyiapkan inventaris…' });
   let engineOk = true;
   let bootSettled = false;
   const enginePromise = loadEngine().then(
     () => {
       // Only update the line while the boot screen is still in charge; a late
       // engine must never overwrite the real config error with progress text.
-      if (!bootSettled) setBoot({ message: 'Menghubungi server inventaris…' });
+      if (!bootSettled) setBoot({ message: 'Menyiapkan inventaris…' });
       return true;
     },
     (error) => {
@@ -226,11 +211,9 @@ async function boot() {
   } catch (error) {
     bootSettled = true;
     setBoot({
-      message: 'Server OPTIMUS tidak dapat dihubungi.',
+      message: 'Koneksi tidak dapat dihubungi. Coba lagi.',
       error: true,
-      detail: error.message
-        + '\n\nJalankan server dari folder proyek:\n  cargo run -p optimus-server\n\n'
-        + 'Lalu buka http://localhost:8080',
+      detail: `${error.message}\n\nPeriksa koneksi internet Anda, lalu tekan "Coba lagi".`,
     });
     return;
   }
@@ -280,22 +263,17 @@ async function boot() {
   markActive(initialPath);
 
   // The shell is already usable, so never hold the whole app hostage to the
-  // WebAssembly download: wait briefly, then let the engine chip report the
-  // remaining state while the UI keeps working.
+  // WebAssembly download: wait briefly, then keep working whatever happens.
   const engine = await Promise.race([
     enginePromise,
     new Promise((resolve) => setTimeout(() => resolve('slow'), 3000)),
   ]);
-  if (engine === 'slow') {
-    enginePromise.then((ready) => {
-      if (ready) announce('Mesin analisis siap.');
-    });
-  } else if (!engine) {
+  if (engine !== 'slow' && !engine) {
     notify.warn(
-      'Pratinjau lokal tidak tersedia',
-      'Server tetap dapat menganalisis barang. Muat ulang halaman untuk mencoba mesin lagi.',
+      'Pratinjau belum siap',
+      'Barang tetap bisa disimpan. Muat ulang halaman untuk mencoba lagi.',
     );
-    announce('Pratinjau mesin tidak tersedia. Analisis server tetap berjalan.');
+    announce('Pratinjau belum siap. Barang tetap bisa disimpan.');
   }
 
   bootSettled = true;

@@ -88,12 +88,12 @@ async function request(
     if (callerAborted()) throw err;
     if (err && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
       throw new ApiError(
-        `Server OPTIMUS tidak merespons dalam ${Math.round(timeout / 1000)} detik. Periksa server lalu coba lagi.`,
+        `Tidak merespons dalam ${Math.round(timeout / 1000)} detik. Coba lagi.`,
         { code: 'timeout' },
       );
     }
     throw new ApiError(
-      'Server OPTIMUS tidak dapat dihubungi. Pastikan server berjalan (cargo run -p optimus-server).',
+      'Koneksi tidak dapat dihubungi. Periksa internet Anda lalu coba lagi.',
       { code: 'server_unreachable' },
     );
   } finally {

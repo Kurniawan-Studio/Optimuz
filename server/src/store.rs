@@ -25,9 +25,9 @@ impl FileStore {
     async fn read_all(&self) -> Result<Vec<InventoryItem>, ApiError> {
         match tokio::fs::read(&self.path).await {
             Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| ApiError::internal(format!("Berkas data rusak: {e}"))),
+                .map_err(|e| ApiError::internal_logged("Data tidak dapat dibaca.", e)),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(err) => Err(ApiError::internal(format!("Gagal membaca data: {err}"))),
+            Err(err) => Err(ApiError::internal_logged("Data tidak dapat dibaca.", err)),
         }
     }
 
@@ -35,17 +35,17 @@ impl FileStore {
         if let Some(parent) = self.path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
-                .map_err(|e| ApiError::internal(format!("Gagal membuat folder data: {e}")))?;
+                .map_err(|e| ApiError::internal_logged("Data tidak dapat disiapkan.", e))?;
         }
         let bytes = serde_json::to_vec_pretty(rows)
-            .map_err(|e| ApiError::internal(format!("Gagal menyusun data: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Data tidak dapat disiapkan.", e))?;
         let tmp = self.path.with_extension("json.tmp");
         tokio::fs::write(&tmp, bytes)
             .await
-            .map_err(|e| ApiError::internal(format!("Gagal menulis data: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Data tidak dapat disimpan.", e))?;
         tokio::fs::rename(&tmp, &self.path)
             .await
-            .map_err(|e| ApiError::internal(format!("Gagal menyimpan data: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Data tidak dapat disimpan.", e))?;
         Ok(())
     }
 
@@ -140,15 +140,15 @@ impl SupabaseStore {
         }
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
-            return Err(ApiError::upstream(format!(
-                "Supabase menolak permintaan ({status}): {}",
-                body.chars().take(220).collect::<String>()
-            )));
+            return Err(ApiError::upstream_logged(
+                "Data tidak dapat diproses. Coba lagi.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
         }
         response
             .json::<Vec<InventoryItem>>()
             .await
-            .map_err(|e| ApiError::upstream(format!("Respons inventaris tidak valid: {e}")))
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dibaca. Coba lagi.", e))
     }
 
     async fn list(
@@ -158,7 +158,7 @@ impl SupabaseStore {
         query: Option<&str>,
     ) -> Result<Vec<InventoryItem>, ApiError> {
         let mut url = reqwest::Url::parse(&self.rest_url("inventory_items"))
-            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("select", "*");
@@ -181,13 +181,13 @@ impl SupabaseStore {
             .request(reqwest::Method::GET, url.as_str(), token)
             .send()
             .await
-            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?;
         Self::decode_items(response).await
     }
 
     async fn get(&self, _user: &User, token: &str, id: &str) -> Result<InventoryItem, ApiError> {
         let mut url = reqwest::Url::parse(&self.rest_url("inventory_items"))
-            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("select", "*");
@@ -198,7 +198,7 @@ impl SupabaseStore {
             self.request(reqwest::Method::GET, url.as_str(), token)
                 .send()
                 .await
-                .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?,
+                .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?,
         )
         .await?;
         rows.into_iter()
@@ -214,7 +214,7 @@ impl SupabaseStore {
         query: Option<&str>,
     ) -> Result<InventoryItem, ApiError> {
         let mut url = reqwest::Url::parse(&self.rest_url("inventory_items"))
-            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("select", "*");
@@ -229,7 +229,7 @@ impl SupabaseStore {
             .json(&payload)
             .send()
             .await
-            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?;
 
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -237,15 +237,15 @@ impl SupabaseStore {
         }
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
-            return Err(ApiError::upstream(format!(
-                "Supabase menolak perubahan ({status}): {}",
-                body.chars().take(220).collect::<String>()
-            )));
+            return Err(ApiError::upstream_logged(
+                "Data tidak dapat diproses. Coba lagi.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
         }
         let rows: Vec<InventoryItem> = response
             .json()
             .await
-            .map_err(|e| ApiError::upstream(format!("Respons perubahan tidak valid: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dibaca. Coba lagi.", e))?;
         rows.into_iter()
             .next()
             .ok_or_else(|| ApiError::not_found("Barang tidak ditemukan."))
@@ -277,7 +277,7 @@ impl SupabaseStore {
         item: &InventoryItem,
     ) -> Result<InventoryItem, ApiError> {
         let mut url = reqwest::Url::parse(&self.rest_url("inventory_items"))
-            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("select", "*");
@@ -297,7 +297,7 @@ impl SupabaseStore {
             .json(&payload)
             .send()
             .await
-            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?;
         let rows = Self::decode_items(response).await?;
         rows.into_iter()
             .next()
@@ -306,7 +306,7 @@ impl SupabaseStore {
 
     async fn delete(&self, _user: &User, token: &str, id: &str) -> Result<(), ApiError> {
         let mut url = reqwest::Url::parse(&self.rest_url("inventory_items"))
-            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("id", &format!("eq.{id}"));
@@ -316,17 +316,17 @@ impl SupabaseStore {
             .header("Prefer", "return=representation")
             .send()
             .await
-            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(ApiError::unauthorized("Sesi tidak berhak menghapus inventaris ini."));
         }
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
-            return Err(ApiError::upstream(format!(
-                "Supabase menolak penghapusan ({status}): {}",
-                body.chars().take(220).collect::<String>()
-            )));
+            return Err(ApiError::upstream_logged(
+                "Data tidak dapat diproses. Coba lagi.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
         }
         Ok(())
     }

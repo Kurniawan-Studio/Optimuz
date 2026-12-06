@@ -322,17 +322,29 @@ async function itemCount(page) {
   return page.$$eval('.item', (nodes) => nodes.length);
 }
 
+// Istilah sistem yang tidak boleh terlihat oleh pengguna awam: layar mana pun
+// harus bisa dibaca orang yang tidak paham teknologi.
+const JARGON = ['Rust', 'WebAssembly', 'WASM', 'Supabase', 'mesin', 'server',
+  'API', 'SQL', 'token', 'cargo'];
+
+async function assertNoJargon(page, label) {
+  const text = await page.$eval('body', (node) => node.innerText);
+  for (const word of JARGON) {
+    ok(!new RegExp(`\\b${word}\\b`, 'i').test(text), `${label}: tanpa istilah "${word}"`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Tests — shell
 // ---------------------------------------------------------------------------
 
 suite('Shell dan keamanan');
 
-test('memuat inventaris dan mesin Rust siap', async ({ page }) => {
+test('memuat inventaris tanpa istilah teknis', async ({ page }) => {
   is(await page.title(), 'Inventaris · OPTIMUS', 'judul halaman');
   is(await page.evaluate(() => location.hash), '#/inventaris', 'rute awal');
-  is(await page.$eval('#engine-chip', (node) => node.dataset.state), 'ready', 'status mesin');
   includes(await page.$eval('h1', (node) => node.textContent), 'Semua barang', 'judul utama');
+  await assertNoJargon(page, 'halaman utama');
 });
 
 test('tidak mengekspos berkas server atau kunci rahasia', async () => {
@@ -421,6 +433,7 @@ test('form utama hanya meminta nama dan deskripsi', async ({ page }) => {
   is(await page.$$eval('.modal input', (nodes) => nodes.length), 1, 'satu input');
   is(await page.$$eval('.modal textarea', (nodes) => nodes.length), 1, 'satu textarea');
   is(await page.$$eval('.modal input[type="date"]', (nodes) => nodes.length), 0, 'tidak ada input tanggal manual');
+  await assertNoJargon(page, 'form tambah');
   await closeModal(page);
 });
 
@@ -599,6 +612,7 @@ test('detail menampilkan metadata terstruktur', async ({ page }) => {
   includes(detail, 'Kulkas', 'lokasi');
   includes(detail, longDate(expiry), 'tanggal panjang');
   includes(detail, 'Deskripsi asli', 'deskripsi asli');
+  await assertNoJargon(page, 'detail barang');
 });
 
 test('ubah barang menganalisis ulang dan menghapus tanggal', async ({ page }) => {

@@ -38,13 +38,13 @@ export function loadEngine() {
       const url = new URL(MODULE_URL, import.meta.url).href;
       const imported = await import(/* @vite-ignore */ url);
       if (typeof imported.default !== 'function') {
-        throw new Error('Modul WebAssembly tidak mengekspor fungsi init().');
+        throw new Error('Fungsi pratinjau tidak ditemukan.');
       }
       await imported.default();
       mod = imported;
       for (const name of REQUIRED) {
         if (typeof mod[name] !== 'function') {
-          throw new Error(`Ekspor mesin "${name}" tidak ditemukan pada bundel WebAssembly.`);
+          throw new Error('Fungsi pratinjau tidak tersedia.');
         }
       }
       setState('ready');
@@ -53,7 +53,7 @@ export function loadEngine() {
       const message = String(err && err.message ? err.message : err);
       const wrapped = new Error(
         /Failed to fetch|NetworkError|dynamically imported module/i.test(message)
-          ? 'Berkas WebAssembly tidak dapat dimuat. Jalankan aplikasi melalui server OPTIMUS, bukan dari berkas index.html.'
+          ? 'Pratinjau tidak dapat dimuat. Muat ulang halaman.'
           : message,
       );
       setState('error', wrapped);
@@ -68,7 +68,7 @@ export function loadEngine() {
 
 export function requireEngine() {
   if (state !== 'ready' || !mod) {
-    throw new Error('Mesin analisis belum siap. Muat ulang halaman lalu coba lagi.');
+    throw new Error('Pratinjau belum siap. Muat ulang halaman lalu coba lagi.');
   }
   return mod;
 }

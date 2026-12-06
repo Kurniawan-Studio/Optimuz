@@ -51,7 +51,7 @@ impl AuthService {
     fn sb(&self) -> Result<&SupabaseConfig, ApiError> {
         self.supabase
             .as_ref()
-            .ok_or_else(|| ApiError::unauthorized("Autentikasi Supabase belum dikonfigurasi."))
+            .ok_or_else(|| ApiError::unauthorized("Masuk belum tersedia."))
     }
 
     fn base(url: &str) -> String {
@@ -94,7 +94,7 @@ impl AuthService {
         query: &[(&str, String)],
     ) -> Result<Value, ApiError> {
         let mut url = reqwest::Url::parse(&format!("{}/rest/v1/{}", Self::base(&sb.url), path))
-            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
         {
             let mut pairs = url.query_pairs_mut();
             for (key, value) in query {
@@ -109,7 +109,7 @@ impl AuthService {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?;
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(ApiError::unauthorized(
@@ -118,15 +118,15 @@ impl AuthService {
         }
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
-            return Err(ApiError::upstream(format!(
-                "Supabase menolak permintaan ({status}): {}",
-                body.chars().take(180).collect::<String>()
-            )));
+            return Err(ApiError::upstream_logged(
+                "Data tidak dapat diproses. Coba lagi.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
         }
         response
             .json::<Value>()
             .await
-            .map_err(|e| ApiError::upstream(format!("Respons Supabase tidak valid: {e}")))
+            .map_err(|e| ApiError::upstream_logged("Respons data tidak valid.", e))
     }
 
     async fn rest_post(
@@ -147,7 +147,7 @@ impl AuthService {
             .json(&body)
             .send()
             .await
-            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?;
         let status = response.status();
         if status == reqwest::StatusCode::CONFLICT {
             return Err(ApiError::new(
@@ -163,15 +163,15 @@ impl AuthService {
         }
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
-            return Err(ApiError::upstream(format!(
-                "Supabase menolak permintaan ({status}): {}",
-                body.chars().take(180).collect::<String>()
-            )));
+            return Err(ApiError::upstream_logged(
+                "Data tidak dapat diproses. Coba lagi.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
         }
         response
             .json::<Value>()
             .await
-            .map_err(|e| ApiError::upstream(format!("Respons Supabase tidak valid: {e}")))
+            .map_err(|e| ApiError::upstream_logged("Respons data tidak valid.", e))
     }
 
     /// Menghapus satu baris sesi (logout). Gagal dianggap tidak apa-apa:
@@ -183,7 +183,7 @@ impl AuthService {
         query: &[(&str, String)],
     ) -> Result<(), ApiError> {
         let mut url = reqwest::Url::parse(&format!("{}/rest/v1/{}", Self::base(&sb.url), path))
-            .map_err(|e| ApiError::internal(format!("URL Supabase tidak valid: {e}")))?;
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
         {
             let mut pairs = url.query_pairs_mut();
             for (key, value) in query {
@@ -198,14 +198,14 @@ impl AuthService {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| ApiError::upstream(format!("Tidak dapat menghubungi Supabase: {e}")))?;
+            .map_err(|e| ApiError::upstream_logged("Data tidak dapat dihubungi. Coba lagi.", e))?;
         let status = response.status();
         if !status.is_success() && status != reqwest::StatusCode::NO_CONTENT {
             let body = response.text().await.unwrap_or_default();
-            return Err(ApiError::upstream(format!(
-                "Supabase menolak permintaan ({status}): {}",
-                body.chars().take(180).collect::<String>()
-            )));
+            return Err(ApiError::upstream_logged(
+                "Data tidak dapat diproses. Coba lagi.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
         }
         Ok(())
     }
