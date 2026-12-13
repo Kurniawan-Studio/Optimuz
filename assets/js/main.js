@@ -229,7 +229,8 @@ async function boot() {
       setUser(null);
     }
   } else {
-    setUser({ id: 'local-user', username: null });
+    // Mode lokal: satu pengguna tetap yang juga admin, sama dengan server.
+    setUser({ id: 'local-user', username: null, admin: true });
   }
 
   updateAccount();

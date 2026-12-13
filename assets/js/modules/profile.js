@@ -51,6 +51,7 @@ export function render() {
       h('p.auth__sub', {}, 'Akun yang membuka inventaris bersama.'),
       h('div.meta-grid', {},
         cell('Nama pengguna', name),
+        cell('Peran', user.admin ? 'Admin' : 'Anggota'),
         cell('Kata sandi', '•••••'),
         h('div.meta', {}, h('span.meta__label', {}, 'Barang ditambahkan'), countNode),
       ),

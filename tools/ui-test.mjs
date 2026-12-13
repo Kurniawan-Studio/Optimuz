@@ -143,10 +143,12 @@ async function ensureServerBinary() {
 }
 
 async function startServer() {
+  // Peran admin diuji lewat lingkungan: `boss` adalah admin, `uitest` bukan.
+  const env = { ...process.env, OPTIMUS_ADMINS: process.env.OPTIMUS_ADMINS || 'boss' };
   if (USE_VERCEL) {
     server = spawn(process.execPath, [join(ROOT, 'tools/vercel-dev.mjs'), '--port', String(PORT)], {
       cwd: ROOT,
-      env: { ...process.env },
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } else {
@@ -155,7 +157,7 @@ async function startServer() {
     server = spawn(bin, [], {
       cwd: ROOT,
       env: {
-        ...process.env,
+        ...env,
         PORT: String(PORT),
         OPTIMUS_ROOT: ROOT,
         OPTIMUS_DATA_DIR: dataDir,
@@ -828,10 +830,76 @@ if (USE_VERCEL) {
         'uitest',
         'profil menampilkan nama pengguna',
       );
+      includes(
+        await page.$eval('.auth__card', (node) => node.textContent),
+        'Peran',
+        'profil menampilkan peran',
+      );
+      includes(
+        await page.$eval('.auth__card', (node) => node.textContent),
+        'Anggota',
+        'uitest tercatat sebagai anggota, bukan admin',
+      );
       ok(pageErrors.length === 0, `tanpa kesalahan halaman (${pageErrors[0] || '-'})`);
     } finally {
       await page.close().catch(() => {});
     }
+  });
+
+  suite('Peran admin');
+
+  test('hapus dibatasi: pembuat barang atau admin saja', async () => {
+    const asUser = async (username) => {
+      let res = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password: '12345' }),
+      });
+      if (res.status === 401) {
+        res = await api('/api/auth/signup', {
+          method: 'POST',
+          body: JSON.stringify({ username, password: '12345' }),
+        });
+      }
+      is(res.status, 200, `masuk sebagai ${username}`);
+      return res.body.access_token;
+    };
+
+    const tokenOther = await asUser('other');
+    const created = await api('/api/items', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenOther}` },
+      body: JSON.stringify({ name: 'Barang Orang Lain', description: 'milik other' }),
+    });
+    is(created.status, 201, 'other membuat barang');
+    const id = created.body.item.id;
+
+    // uitest (bukan admin, bukan pembuat) → ditolak.
+    const denied = await api(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    is(denied.status, 403, 'pengguna lain ditolak menghapus');
+    is(denied.body.error.code, 'forbidden', 'kode forbidden');
+    includes(denied.body.error.message, 'admin', 'pesan menyebut admin');
+
+    // boss (admin) → boleh menghapus barang milik orang lain.
+    const tokenBoss = await asUser('boss');
+    const allowed = await api(`/api/items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${tokenBoss}` },
+    });
+    is(allowed.status, 200, 'admin menghapus barang orang lain');
+
+    // other tetap bisa menghapus barangnya sendiri.
+    const own = await api('/api/items', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenOther}` },
+      body: JSON.stringify({ name: 'Barang Kedua', description: 'milik other lagi' }),
+    });
+    const ownDelete = await api(`/api/items/${encodeURIComponent(own.body.item.id)}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${tokenOther}` },
+    });
+    is(ownDelete.status, 200, 'pembuat barang menghapus barangnya sendiri');
+
+    await ensureSession(); // sesi utest dipulihkan untuk sisa rangkaian uji
   });
 }
 

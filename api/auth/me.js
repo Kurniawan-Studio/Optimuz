@@ -6,6 +6,6 @@ const { handler, json, requireUser } = require('../../lib/api');
 module.exports = handler({
   GET: async (req, res) => {
     const user = await requireUser(req);
-    json(res, 200, { user: { id: user.id, username: user.username } });
+    json(res, 200, { user: { id: user.id, username: user.username, admin: !!user.admin } });
   },
 });

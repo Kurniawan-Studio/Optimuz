@@ -368,7 +368,7 @@ async fn auth_me(
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = current_user(&state, &headers).await?;
     Ok(Json(
-        json!({ "user": { "id": user.id, "username": user.username } }),
+        json!({ "user": { "id": user.id, "username": user.username, "admin": user.admin } }),
     ))
 }
 
@@ -471,12 +471,28 @@ async fn update_item(
     Ok(Json(json!({ "item": saved })))
 }
 
+/// Pemilik barang: nama pembuat (`added_by`) pada mode username, `user_id`
+/// pada mode lokal. Admin selalu diizinkan.
+fn owns_item(user: &User, item: &InventoryItem) -> bool {
+    match (&user.username, &item.added_by) {
+        (Some(name), Some(added)) => name == added,
+        _ => !item.user_id.is_empty() && item.user_id == user.id,
+    }
+}
+
 async fn delete_item(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let (user, token) = current_user(&state, &headers).await?;
+    let existing = state.store.get(&user, token.as_deref(), &id).await?;
+    // Hanya pembuat barang atau admin yang boleh menghapus.
+    if !user.admin && !owns_item(&user, &existing) {
+        return Err(ApiError::forbidden(
+            "Hanya pembuat barang ini atau admin yang bisa menghapus.",
+        ));
+    }
     state.store.delete(&user, token.as_deref(), &id).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -644,6 +660,7 @@ mod tests {
             store: config::StoreKind::File,
             supabase: None,
             risk_days: 7,
+            admins: Vec::new(),
         };
         AppState {
             auth: AuthService::new(&cfg),
@@ -655,6 +672,39 @@ mod tests {
     async fn body_json(response: axum::response::Response) -> Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn delete_rule_is_owner_or_admin() {
+        let item: InventoryItem = serde_json::from_value(json!({
+            "id": "i1",
+            "name": "Susu",
+            "description": "2 liter",
+            "user_id": "u-1",
+            "added_by": "andi"
+        }))
+        .unwrap();
+
+        let pembuat = User {
+            id: "u-1".into(),
+            username: Some("andi".into()),
+            admin: false,
+        };
+        let orang_lain = User {
+            id: "u-2".into(),
+            username: Some("budi".into()),
+            admin: false,
+        };
+        let admin = User {
+            id: "u-3".into(),
+            username: Some("boss".into()),
+            admin: true,
+        };
+
+        assert!(owns_item(&pembuat, &item), "pembuat boleh menghapus");
+        assert!(!owns_item(&orang_lain, &item), "bukan pembuat ditolak");
+        // Admin lolos lewat pemeriksaan `user.admin` di handler delete_item.
+        assert!(admin.admin || owns_item(&admin, &item), "admin boleh menghapus");
     }
 
     #[tokio::test]

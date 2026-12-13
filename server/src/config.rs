@@ -21,6 +21,8 @@ pub struct Config {
     pub store: StoreKind,
     pub supabase: Option<SupabaseConfig>,
     pub risk_days: u32,
+    /// Nama pengguna admin, dari `OPTIMUS_ADMINS` (dipisah koma).
+    pub admins: Vec<String>,
 }
 
 fn env_non_empty(key: &str) -> Option<String> {
@@ -76,6 +78,16 @@ impl Config {
             .unwrap_or(7)
             .min(365);
 
+        let admins = env_non_empty("OPTIMUS_ADMINS")
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
         Ok(Config {
             port,
             root,
@@ -83,6 +95,7 @@ impl Config {
             store,
             supabase,
             risk_days,
+            admins,
         })
     }
 }

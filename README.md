@@ -35,6 +35,9 @@ artinya tidak jelas, tanggal itu ditandai *belum dikonfirmasi*, bukan ditebak.
 - **Auth + penyimpanan Supabase** dengan RLS; login nama pengguna + kata
   sandi 5 angka, setiap barang mencatat siapa yang menambahkannya; kunci
   rahasia hanya di server.
+- **Peran**: hanya pembuat barang atau admin (daftar di `OPTIMUS_ADMINS`)
+  yang bisa menghapus; admin juga bisa melihat dan menghapus barang orang
+  lain.
 
 ---
 

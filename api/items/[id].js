@@ -5,7 +5,7 @@
 
 const {
   ApiError, analyze, handler, hydrate, json, normalizeText, nowIso,
-  readBody, requireUser, rest, todayIso,
+  ownsItem, readBody, requireUser, rest, todayIso,
 } = require('../../lib/api');
 
 function itemId(req) {
@@ -47,8 +47,14 @@ module.exports = handler({
   },
 
   DELETE: async (req, res) => {
-    await requireUser(req);
+    const user = await requireUser(req);
     const id = itemId(req);
+    const existing = await findItem(id);
+    if (!existing) throw ApiError.notFound('Barang tidak ditemukan.');
+    // Hanya pembuat barang atau admin yang boleh menghapus.
+    if (!ownsItem(user, existing) && !user.admin) {
+      throw ApiError.forbidden('Hanya pembuat barang ini atau admin yang bisa menghapus.');
+    }
     const rows = await rest('DELETE', 'inventory_items', {
       query: { select: '*', id: `eq.${id}` },
     });

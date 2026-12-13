@@ -14,12 +14,16 @@ pub struct User {
     pub id: String,
     /// Nama pengguna pada mode username; `None` pada mode lokal.
     pub username: Option<String>,
+    /// True bila nama pengguna terdaftar di `OPTIMUS_ADMINS` (mode lokal
+    /// selalu admin karena hanya ada satu pengguna tetap).
+    pub admin: bool,
 }
 
 #[derive(Clone)]
 pub struct AuthService {
     http: Client,
     supabase: Option<SupabaseConfig>,
+    admins: Vec<String>,
 }
 
 impl AuthService {
@@ -31,6 +35,7 @@ impl AuthService {
         AuthService {
             http,
             supabase: cfg.supabase.clone(),
+            admins: cfg.admins.clone(),
         }
     }
 
@@ -80,6 +85,13 @@ impl AuthService {
 
     /// Padanan `TOKEN_RE` di `lib/api.js`: `[A-Za-z0-9_-]{32,128}`. Token yang
     /// formatnya aneh ditolak sebelum menyentuh jaringan.
+    /// Peran admin dari `OPTIMUS_ADMINS` — tanpa kolom database.
+    fn is_admin(&self, username: Option<&str>) -> bool {
+        username
+            .map(|name| self.admins.iter().any(|admin| admin == name))
+            .unwrap_or(false)
+    }
+
     fn valid_token(token: &str) -> bool {
         (32..=128).contains(&token.len())
             && token
@@ -234,10 +246,10 @@ impl AuthService {
             .and_then(|row| row.get("app_users"))
             .filter(|value| !value.is_null());
         Ok(embed.and_then(|value| {
-            Some(User {
-                id: value.get("id")?.as_str()?.to_string(),
-                username: value.get("username")?.as_str().map(str::to_string),
-            })
+            let id = value.get("id")?.as_str()?.to_string();
+            let username = value.get("username")?.as_str().map(str::to_string);
+            let admin = self.is_admin(username.as_deref());
+            Some(User { id, username, admin })
         }))
     }
 
@@ -248,6 +260,7 @@ impl AuthService {
             return Ok(User {
                 id: "local-user".into(),
                 username: None,
+                admin: true,
             });
         }
         let token = token
@@ -282,7 +295,7 @@ impl AuthService {
         json!({
             "access_token": token,
             "refresh_token": token,
-            "user": { "id": user.id, "username": user.username },
+            "user": { "id": user.id, "username": user.username, "admin": user.admin },
         })
     }
 
@@ -322,16 +335,18 @@ impl AuthService {
                 "Nama pengguna atau kata sandi salah.",
             ));
         }
+        let username = row
+            .get("username")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let user = User {
             id: row
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            username: row
-                .get("username")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            admin: self.is_admin(username.as_deref()),
+            username,
         };
         let token = self.create_session(sb, &user.id).await?;
         Ok(Self::session_value(&user, &token))
@@ -363,6 +378,7 @@ impl AuthService {
                 .map(str::to_string)
                 .unwrap_or(id),
             username: Some(username.to_string()),
+            admin: self.is_admin(Some(username)),
         };
         let token = self.create_session(sb, &user.id).await?;
         Ok(Self::session_value(&user, &token))

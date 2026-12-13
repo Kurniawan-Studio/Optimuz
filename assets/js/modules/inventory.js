@@ -7,7 +7,7 @@ import { h, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { modal, confirmDialog, notify } from '../ui/overlay.js';
 import { api } from '../core/api.js';
-import { requiresLogin } from '../core/app.js';
+import { app, requiresLogin } from '../core/app.js';
 import {
   formatDate, formatDateLong, formatQuantity, plural,
 } from '../core/format.js';
@@ -253,29 +253,31 @@ function openDetail(item) {
     body: detail,
     wide: true,
     actions: [
-      h('button.btn.btn--danger', {
-        type: 'button',
-        on: {
-          click: async () => {
-            const confirmed = await confirmDialog({
-              title: 'Hapus barang?',
-              message: `"${item.name}" akan dihapus dari inventaris. Tindakan ini tidak dapat dibatalkan.`,
-              confirmLabel: 'Hapus',
-              cancelLabel: 'Batal',
-              danger: true,
-            });
-            if (!confirmed) return;
-            try {
-              await api.deleteItem(item.id);
-              dlg.close();
-              notify.ok('Barang dihapus', item.name);
-              await load();
-            } catch (err) {
-              notify.err('Gagal menghapus', err && err.message ? err.message : 'Coba lagi.');
-            }
+      ...(canDelete(item) ? [
+        h('button.btn.btn--danger', {
+          type: 'button',
+          on: {
+            click: async () => {
+              const confirmed = await confirmDialog({
+                title: 'Hapus barang?',
+                message: `"${item.name}" akan dihapus dari inventaris. Tindakan ini tidak dapat dibatalkan.`,
+                confirmLabel: 'Hapus',
+                cancelLabel: 'Batal',
+                danger: true,
+              });
+              if (!confirmed) return;
+              try {
+                await api.deleteItem(item.id);
+                dlg.close();
+                notify.ok('Barang dihapus', item.name);
+                await load();
+              } catch (err) {
+                notify.err('Gagal menghapus', err && err.message ? err.message : 'Coba lagi.');
+              }
+            },
           },
-        },
-      }, 'Hapus'),
+        }, 'Hapus'),
+      ] : []),
       h('button.btn', {
         type: 'button',
         on: {
@@ -288,6 +290,15 @@ function openDetail(item) {
       h('button.btn.btn--primary', { type: 'button', on: { click: () => dlg.close() } }, 'Tutup'),
     ],
   });
+}
+
+/** Hanya pembuat barang atau admin yang boleh menghapus. Mode lokal (tanpa
+ *  masuk) selalu diizinkan karena hanya ada satu pengguna. */
+function canDelete(item) {
+  const user = app.user;
+  if (!user) return true;
+  if (user.admin) return true;
+  return !!user.username && item.added_by === user.username;
 }
 
 function itemRow(item) {
@@ -314,30 +325,32 @@ function itemRow(item) {
           title: 'Ubah',
           on: { click: () => openItemForm({ item, onSaved: () => load() }) },
         }, icon('edit', { size: 15 })),
-        h('button.iconbtn.iconbtn--danger', {
-          type: 'button',
-          'aria-label': `Hapus ${item.name}`,
-          title: 'Hapus',
-          on: {
-            click: async () => {
-              const confirmed = await confirmDialog({
-                title: 'Hapus barang?',
-                message: `"${item.name}" akan dihapus dari inventaris.`,
-                confirmLabel: 'Hapus',
-                cancelLabel: 'Batal',
-                danger: true,
-              });
-              if (!confirmed) return;
-              try {
-                await api.deleteItem(item.id);
-                notify.ok('Barang dihapus', item.name);
-                await load();
-              } catch (err) {
-                notify.err('Gagal menghapus', err && err.message ? err.message : 'Coba lagi.');
-              }
+        ...(canDelete(item) ? [
+          h('button.iconbtn.iconbtn--danger', {
+            type: 'button',
+            'aria-label': `Hapus ${item.name}`,
+            title: 'Hapus',
+            on: {
+              click: async () => {
+                const confirmed = await confirmDialog({
+                  title: 'Hapus barang?',
+                  message: `"${item.name}" akan dihapus dari inventaris.`,
+                  confirmLabel: 'Hapus',
+                  cancelLabel: 'Batal',
+                  danger: true,
+                });
+                if (!confirmed) return;
+                try {
+                  await api.deleteItem(item.id);
+                  notify.ok('Barang dihapus', item.name);
+                  await load();
+                } catch (err) {
+                  notify.err('Gagal menghapus', err && err.message ? err.message : 'Coba lagi.');
+                }
+              },
             },
-          },
-        }, icon('trash', { size: 15 })),
+          }, icon('trash', { size: 15 })),
+        ] : []),
       ),
     ),
   );
