@@ -143,8 +143,8 @@ async function ensureServerBinary() {
 }
 
 async function startServer() {
-  // Peran admin diuji lewat lingkungan: `boss` adalah admin, `uitest` bukan.
-  const env = { ...process.env, OPTIMUS_ADMINS: process.env.OPTIMUS_ADMINS || 'boss' };
+  // Peran admin diuji lewat lingkungan: `Neo` adalah admin, `uitest` bukan.
+  const env = { ...process.env, OPTIMUS_ADMINS: process.env.OPTIMUS_ADMINS || 'Neo' };
   if (USE_VERCEL) {
     server = spawn(process.execPath, [join(ROOT, 'tools/vercel-dev.mjs'), '--port', String(PORT)], {
       cwd: ROOT,
@@ -840,6 +840,11 @@ if (USE_VERCEL) {
         'Anggota',
         'uitest tercatat sebagai anggota, bukan admin',
       );
+      includes(
+        await page.$eval('.auth__card', (node) => node.textContent),
+        'Minta ke Neo',
+        'anggota diarahkan meminta admin ke Neo',
+      );
       ok(pageErrors.length === 0, `tanpa kesalahan halaman (${pageErrors[0] || '-'})`);
     } finally {
       await page.close().catch(() => {});
@@ -879,11 +884,11 @@ if (USE_VERCEL) {
     is(denied.body.error.code, 'forbidden', 'kode forbidden');
     includes(denied.body.error.message, 'admin', 'pesan menyebut admin');
 
-    // boss (admin) → boleh menghapus barang milik orang lain.
-    const tokenBoss = await asUser('boss');
+    // Neo (admin) → boleh menghapus barang milik orang lain.
+    const tokenNeo = await asUser('Neo');
     const allowed = await api(`/api/items/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      headers: { authorization: `Bearer ${tokenBoss}` },
+      headers: { authorization: `Bearer ${tokenNeo}` },
     });
     is(allowed.status, 200, 'admin menghapus barang orang lain');
 

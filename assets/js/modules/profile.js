@@ -55,6 +55,9 @@ export function render() {
         cell('Kata sandi', '•••••'),
         h('div.meta', {}, h('span.meta__label', {}, 'Barang ditambahkan'), countNode),
       ),
+      user.admin
+        ? null
+        : h('p.auth__sub', { style: { marginTop: '14px' } }, 'Ingin jadi admin? Minta ke Neo.'),
       h('button.btn.btn--danger', {
         type: 'button',
         style: { width: '100%', marginTop: '18px' },
