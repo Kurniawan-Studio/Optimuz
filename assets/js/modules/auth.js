@@ -17,6 +17,31 @@ function switchMode(next) {
   if (first) first.focus();
 }
 
+/** Masalah nyata yang diselesaikan aplikasi ini — tampil sebelum masuk. */
+const MASALAH = [
+  {
+    masalah: 'Barang kedaluwarsa tanpa disadar',
+    solusi: 'Tanggalnya dibaca dari tulisan barang, jadi tidak ada yang terlewat diam-diam.',
+  },
+  {
+    masalah: 'Catatan barang tercecer di banyak tempat',
+    solusi: 'Satu inventaris bersama: semua orang menambah barang ke daftar yang sama.',
+  },
+  {
+    masalah: 'Data orang lain terhapus tanpa izin',
+    solusi: 'Setiap barang menyimpan siapa yang menambahkannya; hanya pembuat atau admin yang bisa menghapus.',
+  },
+];
+
+function problemsList() {
+  return h('ul.problems', { 'aria-label': 'Masalah yang diselesaikan' },
+    ...MASALAH.map((entry) => h('li.problems__item', {},
+      h('span.problems__problem', {}, entry.masalah),
+      h('span.problems__solution', {}, entry.solusi),
+    )),
+  );
+}
+
 function buildCard() {
   const login = mode === 'login';
   const userId = `auth-user-${Date.now()}`;
@@ -118,6 +143,7 @@ function buildCard() {
       login
         ? 'Inventaris bersama: barang dari semua akun terlihat di sini.'
         : 'Pilih nama pengguna dan kata sandi 5 angka — langsung selesai, tanpa email.'),
+    problemsList(),
     form,
     h('p.auth__switch', {},
       login ? 'Belum punya akun? ' : 'Sudah punya akun? ',

@@ -12,10 +12,28 @@ Prinsipnya sederhana: **setiap keputusan harus bisa dijelaskan**. Jika teks
 tidak menyebut tanggal, tidak ada tanggal yang dibuat. Jika tanggal ada tetapi
 artinya tidak jelas, tanggal itu ditandai *belum dikonfirmasi*, bukan ditebak.
 
+> Proyek ini dikembangkan dengan bantuan **OpenCode** (agen AI) untuk menulis
+> kode dan pengujian. Analisis di dalam aplikasi sendiri **tidak memakai AI**:
+> semua keputusan tanggal dan metadata berasal dari aturan deterministik yang
+> bisa ditelusuri, dan pengembang memahami serta memverifikasi tiap bagiannya.
+
 ---
+
+## Masalah yang diselesaikan
+
+- **Barang kedaluwarsa tanpa disadar** — tanggal dibaca dari tulisan barang,
+  jadi tidak ada yang terlewat diam-diam.
+- **Catatan barang tercecer di banyak tempat** — satu inventaris bersama:
+  semua orang menambah barang ke daftar yang sama, lengkap dengan siapa yang
+  menambahkannya.
+- **Data orang lain terhapus tanpa izin** — hanya pembuat barang atau admin
+  yang bisa menghapus.
 
 ## Apa yang bisa dilakukan
 
+- **Inventaris bersama (fitur utama)** — satu daftar untuk semua akun:
+  siapa pun menambah barang, semua orang melihat dan menyaring berdasarkan
+  siapa kontributornya.
 - **Tambah barang** hanya dengan nama + deskripsi.
 - **Analisis deterministik** untuk tanggal kedaluwarsa, tanggal beli, garansi,
   jumlah, satuan, kategori, lokasi, kondisi, warna, bahan, model, nomor seri,

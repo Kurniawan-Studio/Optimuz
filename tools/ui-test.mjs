@@ -586,11 +586,20 @@ test('filter segera dan kedaluwarsa menghitung status', async ({ page }) => {
   is(await itemCount(page), 1, 'satu barang kedaluwarsa');
 });
 
-test('urutkan berdasarkan kedaluwarsa terdekat', async ({ page }) => {
-  await addItem(page, 'Cokelat', `kedaluwarsa ${longDate(isoOffset(20))}`);
+test('inventaris bersama terlihat: kartu kontributor dan saringannya', async ({ page }) => {
+  const stats = await page.$$eval('.stat', (nodes) => nodes.map((node) => node.textContent));
+  ok(stats.some((text) => text.includes('Kontributor')), 'kartu kontributor tampil');
+  const options = await page.$$eval(
+    'select[aria-label="Saring berdasarkan siapa yang menambah"] option',
+    (nodes) => nodes.map((node) => node.textContent),
+  );
+  includes(options.join(' '), 'Semua orang', 'pilihan "Semua orang" tersedia');
+});
+
+test('urutkan berdasarkan kedaluwarsa terdekat', async ({ page }) => {  await addItem(page, 'Cokelat', `kedaluwarsa ${longDate(isoOffset(20))}`);
   await addItem(page, 'Apel', `kedaluwarsa ${longDate(isoOffset(5))}`);
   await addItem(page, 'Buku', 'tanpa tanggal');
-  await page.select('select.select', 'expiry');
+  await page.select('select[aria-label="Urutkan barang"]', 'expiry');
   await page.waitForFunction(() => document.querySelectorAll('.item').length === 3, { timeout: 5000 });
   const names = await itemNames(page);
   is(names[0], 'Apel', 'tanggal paling dekat lebih dulu');
@@ -776,6 +785,12 @@ if (USE_VERCEL) {
       await page.waitForSelector('.auth__card input[name="username"]', { timeout: 10000 });
       is(await page.evaluate(() => location.hash), '#/masuk', 'pengunjung baru diarahkan ke masuk');
 
+      // Halaman pertama harus langsung menjelaskan masalah yang diselesaikan.
+      const problems = await page.$$eval('.problems__item', (nodes) => nodes.map((node) => node.textContent));
+      is(problems.length, 3, 'tiga masalah yang diselesaikan tampil di halaman masuk');
+      includes(problems.join(' '), 'inventaris bersama', 'catatan barang tercecer dijelaskan di halaman masuk');
+      includes(problems.join(' '), 'kedaluwarsa', 'barang kedaluwarsa dijelaskan di halaman masuk');
+
       await page.type('.auth__card input[name="username"]', 'uitest');
       await page.type('.auth__card input[name="password"]', '99999');
       await page.click('.auth__card button[type="submit"]');
@@ -822,6 +837,18 @@ if (USE_VERCEL) {
       );
       const listed = await api('/api/items');
       is(listed.body.items[0].added_by, 'uitest', 'added_by tersimpan di server');
+
+      // Inventaris bersama: kartu kontributor + sarang per kontributor.
+      const cards = await page.$$eval('.stat', (nodes) => nodes.map((node) => node.textContent));
+      ok(
+        cards.some((text) => text.includes('Kontributor') && text.includes('1')),
+        'kartu kontributor menghitung satu akun',
+      );
+      const opsi = await page.$$eval(
+        'select[aria-label="Saring berdasarkan siapa yang menambah"] option',
+        (nodes) => nodes.map((node) => node.textContent),
+      );
+      includes(opsi.join(' '), 'uitest', 'saringan menampilkan nama kontributor');
 
       await page.evaluate(() => { location.hash = '#/profil'; });
       await page.waitForSelector('.auth__title', { timeout: 5000 });
@@ -1004,7 +1031,7 @@ test('1440px memakai lebar maksimum dan empat kolom', async ({ page }) => {
       width: main.getBoundingClientRect().width,
     };
   });
-  is(metrics.columns, 4, 'statistik empat kolom di desktop');
+  is(metrics.columns, 5, 'statistik lima kolom di desktop');
   ok(metrics.width <= 1060 + 1, 'konten dibatasi agar mudah dibaca');
 });
 

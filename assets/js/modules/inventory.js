@@ -28,6 +28,7 @@ const state = {
   query: '',
   filter: 'all',
   sort: 'recent',
+  contributor: 'all',
 };
 
 let page = null;
@@ -37,6 +38,7 @@ let chipsHost = null;
 let countLabel = null;
 let searchInput = null;
 let sortSelect = null;
+let contributorSelect = null;
 let loadToken = 0;
 
 function statusOf(item) {
@@ -70,9 +72,19 @@ function matchesQuery(item) {
     .some((value) => String(value).toLowerCase().includes(q));
 }
 
+/** Nama akun yang pernah menambah barang — sumber daya inventaris bersama. */
+function contributors() {
+  const names = state.items
+    .map((item) => item.added_by)
+    .filter(Boolean)
+    .map((name) => String(name));
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'id'));
+}
+
 function visibleItems() {
   const filter = FILTERS.find((entry) => entry.id === state.filter) || FILTERS[0];
-  const rows = state.items.filter((item) => filter.match(item) && matchesQuery(item));
+  const rows = state.items.filter((item) => filter.match(item) && matchesQuery(item)
+    && (state.contributor === 'all' || item.added_by === state.contributor));
 
   if (state.sort === 'name') {
     rows.sort((a, b) => String(a.name).localeCompare(String(b.name), 'id'));
@@ -103,6 +115,14 @@ function setFilter(id) {
 }
 
 function statCard(id, label, value, hint, tone = '') {
+  // Tanpa `id` = kartu informasi, bukan tombol filter.
+  if (!id) {
+    return h(`div.stat.stat--info${tone ? `.stat--${tone}` : ''}`, {},
+      h('span.stat__label', {}, label),
+      h('span.stat__value', {}, String(value)),
+      h('span.stat__hint', {}, hint),
+    );
+  }
   return h(`button.stat${tone ? `.stat--${tone}` : ''}`, {
     type: 'button',
     'aria-pressed': String(state.filter === id),
@@ -126,10 +146,24 @@ function renderStats() {
   clear(statsHost);
   statsHost.append(
     statCard('all', 'Total barang', total, 'Seluruh inventaris'),
+    statCard(null, 'Kontributor', contributors().length, 'akun yang menambah barang'),
     statCard('attention', 'Segera', attention, `Dalam ${riskDays} hari`, 'warn'),
     statCard('expired', 'Kedaluwarsa', expired, 'Sudah lewat', 'err'),
     statCard('undated', 'Tanpa tanggal', undated, 'Tidak dipaksakan', 'muted'),
   );
+}
+
+/** Memilih siapa kontributor yang ditampilkan — inti dari inventaris bersama. */
+function renderContributorSelect() {
+  if (!contributorSelect) return;
+  const names = contributors();
+  clear(contributorSelect);
+  contributorSelect.append(
+    h('option', { value: 'all' }, 'Semua orang'),
+    ...names.map((name) => h('option', { value: name }, name)),
+  );
+  contributorSelect.value = names.includes(state.contributor) ? state.contributor : 'all';
+  state.contributor = contributorSelect.value;
 }
 
 function renderChips() {
@@ -406,6 +440,7 @@ function renderList() {
               click: () => {
                 state.query = '';
                 state.filter = 'all';
+                state.contributor = 'all';
                 if (searchInput) searchInput.value = '';
                 paint();
               },
@@ -420,6 +455,7 @@ function renderList() {
 }
 
 function paint() {
+  renderContributorSelect();
   renderStats();
   renderChips();
   renderList();
@@ -470,8 +506,9 @@ export function render() {
       h('span.eyebrow', {}, 'Inventaris'),
       h('h1', {}, 'Semua barang, satu tempat.'),
       h('p.lede', {},
-        'Tulis nama dan deskripsi. Tanggal, jumlah, kategori, dan lokasi '
-        + 'terbaca otomatis dari tulisan Anda.'),
+        'Satu inventaris bersama: siapa pun menambah barang, semua orang '
+        + 'melihatnya. Tulis nama dan deskripsi, detailnya terbaca otomatis '
+        + 'dari tulisan Anda.'),
     ),
     h('div.page-head__actions', {},
       h('button.btn.btn--primary', { type: 'button', on: { click: addItem } },
@@ -510,9 +547,22 @@ export function render() {
     h('option', { value: 'name' }, 'Nama A–Z'),
   );
 
+  contributorSelect = h('select.select', {
+    'aria-label': 'Saring berdasarkan siapa yang menambah',
+    on: {
+      change: () => {
+        state.contributor = contributorSelect.value;
+        renderList();
+      },
+    },
+  },
+    h('option', { value: 'all' }, 'Semua orang'),
+  );
+
   const toolbar = h('div.toolbar', {},
     h('div.search', {}, icon('search', { size: 17 }), searchInput),
     chipsHost,
+    contributorSelect,
     sortSelect,
   );
 
@@ -535,4 +585,5 @@ export function cleanup() {
   countLabel = null;
   searchInput = null;
   sortSelect = null;
+  contributorSelect = null;
 }
