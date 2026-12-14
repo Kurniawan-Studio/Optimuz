@@ -115,6 +115,13 @@ create policy "sessions_open_insert"
   to anon
   with check (true);
 
+-- Logout server-side: baris sesi yang dipakai harus bisa dihapus.
+drop policy if exists "sessions_open_delete" on public.app_sessions;
+create policy "sessions_open_delete"
+  on public.app_sessions for delete
+  to anon
+  using (true);
+
 grant select, insert, update, delete on public.inventory_items to anon;
 grant select, insert on public.app_users to anon;
-grant select, insert on public.app_sessions to anon;
+grant select, insert, delete on public.app_sessions to anon;
