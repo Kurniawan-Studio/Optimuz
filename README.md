@@ -34,6 +34,15 @@ artinya tidak jelas, tanggal itu ditandai *belum dikonfirmasi*, bukan ditebak.
 - **Inventaris bersama (fitur utama)** — satu daftar untuk semua akun:
   siapa pun menambah barang, semua orang melihat dan menyaring berdasarkan
   siapa kontributornya.
+- **Riwayat perubahan yang terbuka untuk semua** — siapa menambah, mengubah,
+  atau menghapus barang tercatat dan bisa dilihat semua akun, termasuk yang
+  menghapus barang orang lain.
+- **Ringkasan kontributor** — klik kartu "Kontributor" untuk melihat berapa
+  barang yang menambah tiap orang.
+- **Filter gabungan** — status, kontributor, kategori, dan pencarian bisa dipakai
+  bersamaan; filter aktif selalu ditampilkan ringkas.
+- **Ekspor dan impor** — unduh daftar barang sebagai JSON atau CSV, dan impor
+  kembali dari berkas (nama + deskripsi per baris).
 - **Tambah barang** hanya dengan nama + deskripsi.
 - **Analisis deterministik** untuk tanggal kedaluwarsa, tanggal beli, garansi,
   jumlah, satuan, kategori, lokasi, kondisi, warna, bahan, model, nomor seri,

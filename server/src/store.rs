@@ -1,7 +1,7 @@
 use crate::auth::User;
 use crate::config::{Config, StoreKind, SupabaseConfig};
 use crate::error::ApiError;
-use optimus_engine::inventory::types::InventoryItem;
+use optimus_engine::inventory::types::{InventoryItem, ItemEvent};
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 #[derive(Clone)]
 pub struct FileStore {
     path: PathBuf,
+    events_path: PathBuf,
     lock: Arc<Mutex<()>>,
 }
 
@@ -18,6 +19,7 @@ impl FileStore {
     pub fn new(data_dir: PathBuf) -> Self {
         FileStore {
             path: data_dir.join("inventory_items.json"),
+            events_path: data_dir.join("inventory_events.json"),
             lock: Arc::new(Mutex::new(())),
         }
     }
@@ -100,6 +102,55 @@ impl FileStore {
             return Err(ApiError::not_found("Barang tidak ditemukan."));
         }
         self.write_all(&rows).await?;
+        Ok(())
+    }
+
+    /// Riwayat kejadian: dibaca semua orang, ditulis siapa pun yang menambah.
+    async fn push_event(&self, event: ItemEvent) -> Result<(), ApiError> {
+        let _guard = self.lock.lock().await;
+        let mut rows = self.read_events().await?;
+        rows.push(event);
+        if rows.len() > 500 {
+            let drop = rows.len() - 500;
+            rows.drain(0..drop);
+        }
+        self.write_events(&rows).await
+    }
+
+    async fn list_events(&self) -> Result<Vec<ItemEvent>, ApiError> {
+        let _guard = self.lock.lock().await;
+        let mut rows = self.read_events().await?;
+        // ASC lalu dibalik: untuk waktu yang sama, kejadian terakhir lebih dulu.
+        rows.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        rows.reverse();
+        rows.truncate(100);
+        Ok(rows)
+    }
+
+    async fn read_events(&self) -> Result<Vec<ItemEvent>, ApiError> {
+        match tokio::fs::read(&self.events_path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| ApiError::internal_logged("Riwayat tidak dapat dibaca.", e)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(err) => Err(ApiError::internal_logged("Riwayat tidak dapat dibaca.", err)),
+        }
+    }
+
+    async fn write_events(&self, rows: &[ItemEvent]) -> Result<(), ApiError> {
+        if let Some(parent) = self.events_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| ApiError::internal_logged("Riwayat tidak dapat disiapkan.", e))?;
+        }
+        let bytes = serde_json::to_vec_pretty(rows)
+            .map_err(|e| ApiError::internal_logged("Riwayat tidak dapat disiapkan.", e))?;
+        let tmp = self.events_path.with_extension("json.tmp");
+        tokio::fs::write(&tmp, bytes)
+            .await
+            .map_err(|e| ApiError::internal_logged("Riwayat tidak dapat disimpan.", e))?;
+        tokio::fs::rename(&tmp, &self.events_path)
+            .await
+            .map_err(|e| ApiError::internal_logged("Riwayat tidak dapat disimpan.", e))?;
         Ok(())
     }
 }
@@ -330,6 +381,55 @@ impl SupabaseStore {
         }
         Ok(())
     }
+
+    /// Riwayat kejadian disimpan di tabel `inventory_events`.
+    async fn push_event(&self, token: &str, event: &ItemEvent) -> Result<(), ApiError> {
+        let url = self.rest_url("inventory_events");
+        let response = self
+            .request(reqwest::Method::POST, &url, token)
+            .header("Content-Type", "application/json")
+            .json(event)
+            .send()
+            .await
+            .map_err(|e| ApiError::upstream_logged("Riwayat tidak dapat disimpan.", e))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(ApiError::upstream_logged(
+                "Riwayat tidak dapat disimpan.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn list_events(&self, token: &str) -> Result<Vec<ItemEvent>, ApiError> {
+        let mut url = reqwest::Url::parse(&self.rest_url("inventory_events"))
+            .map_err(|e| ApiError::internal_logged("Konfigurasi data tidak valid.", e))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("select", "*");
+            pairs.append_pair("order", "created_at.desc");
+            pairs.append_pair("limit", "100");
+        }
+        let response = self
+            .request(reqwest::Method::GET, url.as_str(), token)
+            .send()
+            .await
+            .map_err(|e| ApiError::upstream_logged("Riwayat tidak dapat dihubungi.", e))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(ApiError::upstream_logged(
+                "Riwayat tidak dapat dibaca. Coba lagi.",
+                format!("{status}: {}", body.chars().take(220).collect::<String>()),
+            ));
+        }
+        response
+            .json::<Vec<ItemEvent>>()
+            .await
+            .map_err(|e| ApiError::upstream_logged("Riwayat tidak dapat dibaca. Coba lagi.", e))
+    }
 }
 
 #[derive(Clone)]
@@ -428,6 +528,27 @@ impl Store {
             Store::Supabase(store) => {
                 let token = token.ok_or_else(|| ApiError::unauthorized("Sesi tidak ditemukan."))?;
                 store.delete(user, token, id).await
+            }
+        }
+    }
+
+    /// Mencatat kejadian inventaris — terlihat oleh semua akun.
+    pub async fn push_event(&self, token: Option<&str>, event: ItemEvent) -> Result<(), ApiError> {
+        match self {
+            Store::File(store) => store.push_event(event).await,
+            Store::Supabase(store) => {
+                let token = token.ok_or_else(|| ApiError::unauthorized("Sesi tidak ditemukan."))?;
+                store.push_event(token, &event).await
+            }
+        }
+    }
+
+    pub async fn list_events(&self, token: Option<&str>) -> Result<Vec<ItemEvent>, ApiError> {
+        match self {
+            Store::File(store) => store.list_events().await,
+            Store::Supabase(store) => {
+                let token = token.ok_or_else(|| ApiError::unauthorized("Sesi tidak ditemukan."))?;
+                store.list_events(token).await
             }
         }
     }

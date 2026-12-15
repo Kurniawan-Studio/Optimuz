@@ -11,7 +11,7 @@
 const crypto = require('crypto');
 
 const {
-  ApiError, analyze, handler, hydrate, json, normalizeText, nowIso,
+  ApiError, analyze, handler, hydrate, json, logEvent, normalizeText, nowIso,
   readBody, requireUser, rest, safeSearchTerm, todayIso,
 } = require('../lib/api');
 
@@ -52,6 +52,7 @@ module.exports = handler({
     });
     const saved = rows[0];
     if (!saved) throw ApiError.internal('Barang tidak tersimpan. Coba lagi.');
+    await logEvent('added', saved, user);
     json(res, 201, {
       item: hydrate(saved),
       analysis: { engine: 'rust', deterministic: true },

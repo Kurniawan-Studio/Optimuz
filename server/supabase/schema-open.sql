@@ -58,6 +58,20 @@ create table if not exists public.app_sessions (
 create index if not exists app_sessions_user_idx
   on public.app_sessions (user_id);
 
+-- Riwayat inventaris bersama: siapa menambah, mengubah, atau menghapus barang.
+-- Terbaca semua akun (inventaris bersama), ditulis server saat aksi terjadi.
+create table if not exists public.inventory_events (
+  id uuid primary key default gen_random_uuid(),
+  item_id text,
+  item_name text,
+  action text,
+  actor text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists inventory_events_created_idx
+  on public.inventory_events (created_at desc);
+
 -- ---------------------------------------------------------------------------
 -- RLS — kunci anon hanya hidup di server, kebijakan tetap jadi batasnya
 -- ---------------------------------------------------------------------------
@@ -65,6 +79,7 @@ create index if not exists app_sessions_user_idx
 alter table public.inventory_items enable row level security;
 alter table public.app_users enable row level security;
 alter table public.app_sessions enable row level security;
+alter table public.inventory_events enable row level security;
 
 drop policy if exists "inventory_open_read" on public.inventory_items;
 create policy "inventory_open_read"
@@ -122,6 +137,20 @@ create policy "sessions_open_delete"
   to anon
   using (true);
 
+-- Riwayat inventaris: dibaca semua akun, ditulis server.
+drop policy if exists "events_open_read" on public.inventory_events;
+create policy "events_open_read"
+  on public.inventory_events for select
+  to anon
+  using (true);
+
+drop policy if exists "events_open_insert" on public.inventory_events;
+create policy "events_open_insert"
+  on public.inventory_events for insert
+  to anon
+  with check (true);
+
 grant select, insert, update, delete on public.inventory_items to anon;
 grant select, insert on public.app_users to anon;
 grant select, insert, delete on public.app_sessions to anon;
+grant select, insert on public.inventory_events to anon;

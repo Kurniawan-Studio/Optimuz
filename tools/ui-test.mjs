@@ -13,7 +13,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -596,6 +596,63 @@ test('inventaris bersama terlihat: kartu kontributor dan saringannya', async ({ 
   includes(options.join(' '), 'Semua orang', 'pilihan "Semua orang" tersedia');
 });
 
+test('riwayat mencatat siapa menambah dan menghapus', async ({ page }) => {
+  await addItem(page, 'Barang Riwayat', 'catatan uji riwayat');
+  const listed = await api('/api/items');
+  const item = (listed.body.items || []).find((row) => row.name === 'Barang Riwayat');
+  ok(!!item, 'barang uji riwayat ada');
+  const deleted = await api(`/api/items/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+  is(deleted.status, 200, 'barang uji riwayat dihapus');
+
+  const events = await api('/api/events');
+  const actions = (events.body.events || []).map((event) => event.action);
+  ok(actions.includes('added'), 'riwayat mencatat penambahan');
+  ok(actions.includes('deleted'), 'riwayat mencatat penghapusan');
+});
+
+test('halaman riwayat menampilkan kejadian untuk semua orang', async ({ page }) => {
+  await page.evaluate(() => { location.hash = '#/riwayat'; });
+  await page.waitForSelector('#riwayat-list', { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const list = document.querySelector('#riwayat-list');
+    return list && list.children.length > 0;
+  }, { timeout: 10000 });
+  const text = await page.$eval('#riwayat-list', (node) => node.textContent);
+  includes(text, 'menambahkan', 'riwayat menampilkan penambahan barang');
+  includes(text, 'menghapus', 'riwayat menampilkan penghapusan barang');
+});
+
+test('impor berkas menambah barang ke inventaris', async ({ page }) => {
+  const file = join(tmpdir(), `optimus-import-${Date.now()}.json`);
+  writeFileSync(file, JSON.stringify([
+    { name: 'Barang Impor', description: 'dari berkas uji' },
+  ]));
+  const input = await page.$('input[type="file"]');
+  ok(!!input, 'pemilih berkas tersedia');
+  await input.uploadFile(file);
+  await page.waitForFunction(() => {
+    return [...document.querySelectorAll('.item__name')]
+      .some((node) => node.textContent === 'Barang Impor');
+  }, { timeout: 15000 });
+  const listed = await api('/api/items');
+  ok(
+    (listed.body.items || []).some((row) => row.name === 'Barang Impor'),
+    'barang impor tersimpan di server',
+  );
+  rmSync(file, { force: true });
+});
+
+test('filter gabungan: status, kontributor, dan pencarian', async ({ page }) => {
+  await addItem(page, 'Kopi Expired Gabung', `kedaluwarsa ${longDate(isoOffset(-3))}`);
+  await page.select('select[aria-label="Saring berdasarkan siapa yang menambah"]', 'uitest');
+  await clickChip(page, 'Kedaluwarsa');
+  await page.type('input[type="search"]', 'Gabung');
+  await page.waitForFunction(() => document.querySelectorAll('.item').length === 1, { timeout: 5000 });
+  is(await itemCount(page), 1, 'satu barang cocok untuk semua filter');
+  const summary = await page.$eval('.filter-summary', (node) => node.textContent);
+  includes(summary, 'Filter aktif', 'ringkasan filter aktif tampil');
+});
+
 test('urutkan berdasarkan kedaluwarsa terdekat', async ({ page }) => {  await addItem(page, 'Cokelat', `kedaluwarsa ${longDate(isoOffset(20))}`);
   await addItem(page, 'Apel', `kedaluwarsa ${longDate(isoOffset(5))}`);
   await addItem(page, 'Buku', 'tanpa tanggal');
@@ -876,6 +933,40 @@ if (USE_VERCEL) {
     } finally {
       await page.close().catch(() => {});
     }
+  });
+
+  test('riwayat terlihat oleh akun lain', async () => {
+    let loginOther = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'other', password: '12345' }),
+    });
+    if (loginOther.status === 401) {
+      loginOther = await api('/api/auth/signup', {
+        method: 'POST',
+        body: JSON.stringify({ username: 'other', password: '12345' }),
+      });
+    }
+    is(loginOther.status, 200, 'akun lain bisa masuk');
+    const seen = await api('/api/events', {
+      headers: { authorization: `Bearer ${loginOther.body.access_token}` },
+    });
+    is(seen.status, 200, 'akun lain bisa membuka riwayat');
+    const actors = (seen.body.events || []).map((event) => event.actor);
+    ok(actors.includes('uitest'), 'riwayat milik akun lain ikut terlihat');
+  });
+
+  test('ringkasan kontributor menghitung barang per orang', async ({ page }) => {
+    await addItem(page, 'Barang Kontributor', 'untuk ringkasan');
+    await page.evaluate(() => {
+      const card = [...document.querySelectorAll('.stat')]
+        .find((node) => node.textContent.includes('Kontributor'));
+      if (!card) throw new Error('Kartu kontributor tidak ditemukan.');
+      card.click();
+    });
+    await page.waitForSelector('.kontributor', { timeout: 5000 });
+    const text = await page.$eval('.kontributor-list', (node) => node.textContent);
+    includes(text, 'uitest', 'ringkasan menyebut nama kontributor');
+    includes(text, 'barang', 'ringkasan menyebut jumlah barang');
   });
 
   suite('Peran admin');

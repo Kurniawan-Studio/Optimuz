@@ -4,7 +4,7 @@
 'use strict';
 
 const {
-  ApiError, analyze, handler, hydrate, json, normalizeText, nowIso,
+  ApiError, analyze, handler, hydrate, json, logEvent, normalizeText, nowIso,
   ownsItem, readBody, requireUser, rest, todayIso,
 } = require('../../lib/api');
 
@@ -23,7 +23,7 @@ async function findItem(id) {
 
 module.exports = handler({
   PATCH: async (req, res) => {
-    await requireUser(req);
+    const user = await requireUser(req);
     const id = itemId(req);
     const existing = await findItem(id);
     if (!existing) throw ApiError.notFound('Barang tidak ditemukan.');
@@ -43,6 +43,7 @@ module.exports = handler({
     });
     const saved = rows[0];
     if (!saved) throw ApiError.notFound('Barang tidak ditemukan.');
+    await logEvent('updated', saved, user);
     json(res, 200, { item: hydrate(saved) });
   },
 
@@ -59,6 +60,7 @@ module.exports = handler({
       query: { select: '*', id: `eq.${id}` },
     });
     if (!rows.length) throw ApiError.notFound('Barang tidak ditemukan.');
+    await logEvent('deleted', existing, user);
     json(res, 200, { ok: true });
   },
 });

@@ -186,5 +186,6 @@ export const api = {
     body: input,
   }),
   deleteItem: (id) => request(`/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  listEvents: () => request('/events'),
   preview: (input) => request('/preview', { method: 'POST', body: input, auth: false }),
 };

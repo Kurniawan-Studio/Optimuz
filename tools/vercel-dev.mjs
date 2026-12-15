@@ -79,6 +79,9 @@ function resolveApi(pathname) {
   if (!segments.length) return null;
   const exact = segments.join('/') + '.js';
   if (existsSync(join(ROOT, 'api', exact))) return { file: exact, params: {} };
+  // Folder dengan `index.js` (mis. `api/events/index.js`).
+  const indexed = segments.join('/') + '/index.js';
+  if (existsSync(join(ROOT, 'api', indexed))) return { file: indexed, params: {} };
   if (segments.length > 1) {
     const dynamic = segments.slice(0, -1).join('/') + '/[id].js';
     if (existsSync(join(ROOT, 'api', dynamic))) {

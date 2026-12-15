@@ -15,6 +15,9 @@ const PATHS = {
   warning: '<path d="M12 4.2L21 19.5H3z"/><path d="M12 10v4.2"/><path d="M12 17.2v.2" stroke-linecap="round"/>',
   error: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5"/><path d="M12 16.2v.2" stroke-linecap="round"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  download: '<path d="M12 4v10"/><path d="M8 11l4 4 4-4"/><path d="M5 19h14"/>',
+  upload: '<path d="M12 15V5"/><path d="M8 9l4-4 4 4"/><path d="M5 19h14"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 5v4h4"/><path d="M12 8v4l3 2"/>',
   spark: '<path d="M12 3.5l2.2 5.6 5.8.4-4.4 3.7 1.4 5.6L12 15.6 7 18.8l1.4-5.6L4 9.5l5.8-.4z"/>',
 };
 

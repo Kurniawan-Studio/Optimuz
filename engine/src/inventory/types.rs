@@ -177,6 +177,25 @@ pub struct InventoryItem {
     pub updated_at: String,
 }
 
+/// Satu kejadian pada inventaris bersama: siapa menambah, mengubah, atau
+/// menghapus barang. Riwayat ini terlihat oleh semua akun.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ItemEvent {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub item_id: String,
+    #[serde(default)]
+    pub item_name: String,
+    /// `added` | `updated` | `deleted`
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub actor: String,
+    #[serde(default)]
+    pub created_at: String,
+}
+
 /// Request body for creating or updating an item.
 #[derive(Deserialize, Clone, Debug)]
 pub struct ItemWrite {

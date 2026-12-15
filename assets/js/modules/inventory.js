@@ -29,6 +29,7 @@ const state = {
   filter: 'all',
   sort: 'recent',
   contributor: 'all',
+  category: 'all',
 };
 
 let page = null;
@@ -39,6 +40,8 @@ let countLabel = null;
 let searchInput = null;
 let sortSelect = null;
 let contributorSelect = null;
+let categorySelect = null;
+let filterSummary = null;
 let loadToken = 0;
 
 function statusOf(item) {
@@ -81,10 +84,21 @@ function contributors() {
   return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'id'));
 }
 
+/** Kategori yang terbaca dari deskripsi barang. */
+function categories() {
+  const names = state.items
+    .map((item) => (item.extracted_metadata && item.extracted_metadata.category) || '')
+    .filter(Boolean)
+    .map((name) => String(name));
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'id'));
+}
+
 function visibleItems() {
   const filter = FILTERS.find((entry) => entry.id === state.filter) || FILTERS[0];
   const rows = state.items.filter((item) => filter.match(item) && matchesQuery(item)
-    && (state.contributor === 'all' || item.added_by === state.contributor));
+    && (state.contributor === 'all' || item.added_by === state.contributor)
+    && (state.category === 'all'
+      || (item.extracted_metadata && item.extracted_metadata.category) === state.category));
 
   if (state.sort === 'name') {
     rows.sort((a, b) => String(a.name).localeCompare(String(b.name), 'id'));
@@ -134,6 +148,18 @@ function statCard(id, label, value, hint, tone = '') {
   );
 }
 
+/** Kartu kontributor: diklik untuk membuka ringkasan per orang. */
+function contributorCard(count) {
+  return h('button.stat', {
+    type: 'button',
+    on: { click: () => openContributorSummary() },
+  },
+    h('span.stat__label', {}, 'Kontributor'),
+    h('span.stat__value', {}, String(count)),
+    h('span.stat__hint', {}, 'akun yang menambah barang'),
+  );
+}
+
 function renderStats() {
   if (!statsHost) return;
   const total = state.items.length;
@@ -146,7 +172,7 @@ function renderStats() {
   clear(statsHost);
   statsHost.append(
     statCard('all', 'Total barang', total, 'Seluruh inventaris'),
-    statCard(null, 'Kontributor', contributors().length, 'akun yang menambah barang'),
+    contributorCard(contributors().length),
     statCard('attention', 'Segera', attention, `Dalam ${riskDays} hari`, 'warn'),
     statCard('expired', 'Kedaluwarsa', expired, 'Sudah lewat', 'err'),
     statCard('undated', 'Tanpa tanggal', undated, 'Tidak dipaksakan', 'muted'),
@@ -164,6 +190,209 @@ function renderContributorSelect() {
   );
   contributorSelect.value = names.includes(state.contributor) ? state.contributor : 'all';
   state.contributor = contributorSelect.value;
+}
+
+function renderCategorySelect() {
+  if (!categorySelect) return;
+  const names = categories();
+  clear(categorySelect);
+  categorySelect.append(
+    h('option', { value: 'all' }, 'Semua kategori'),
+    ...names.map((name) => h('option', { value: name }, name)),
+  );
+  categorySelect.value = names.includes(state.category) ? state.category : 'all';
+  state.category = categorySelect.value;
+}
+
+/** Ringkasan filter yang sedang aktif — semua jenis filter bisa dipakai
+ *  bersamaan: status, kontributor, kategori, dan pencarian. */
+function renderFilterSummary() {
+  if (!filterSummary) return;
+  clear(filterSummary);
+  const parts = [];
+  if (state.filter !== 'all') {
+    const entry = FILTERS.find((item) => item.id === state.filter);
+    if (entry) parts.push(entry.label);
+  }
+  if (state.contributor !== 'all') parts.push(`oleh ${state.contributor}`);
+  if (state.category !== 'all') parts.push(state.category);
+  if (state.query.trim()) parts.push(`"${state.query.trim()}"`);
+
+  if (!parts.length) {
+    filterSummary.appendChild(h('span.muted', {}, 'Semua barang ditampilkan.'));
+    return;
+  }
+  filterSummary.append(
+    h('span', {}, `Filter aktif: ${parts.join(' · ')}`),
+    h('button.btn.btn--ghost.btn--sm', {
+      type: 'button',
+      on: { click: resetFilters },
+    }, 'Hapus filter'),
+  );
+}
+
+function resetFilters() {
+  state.query = '';
+  state.filter = 'all';
+  state.contributor = 'all';
+  state.category = 'all';
+  if (searchInput) searchInput.value = '';
+  paint();
+}
+
+/** Ringkasan per kontributor: siapa menambah berapa barang. */
+function openContributorSummary() {
+  const names = contributors();
+  const rows = names.map((name) => {
+    const milik = state.items.filter((item) => item.added_by === name);
+    return h('button.kontributor', {
+      type: 'button',
+      on: {
+        click: () => {
+          state.contributor = name;
+          paint();
+          dlg.close();
+        },
+      },
+    },
+      h('span.kontributor__name', {}, name),
+      h('span.kontributor__count', {}, `${milik.length} barang`),
+    );
+  });
+
+  const dlg = modal({
+    title: 'Kontributor inventaris',
+    body: h('div.kontributor-list', {},
+      ...(rows.length ? rows : [h('p.muted', {}, 'Belum ada barang yang ditambahkan.')]),
+    ),
+    actions: [
+      h('button.btn.btn--primary', { type: 'button', on: { click: () => dlg.close() } }, 'Tutup'),
+    ],
+  });
+}
+
+/** Unduh daftar barang sebagai berkas (JSON atau CSV). */
+function downloadFile(filename, content, mime) {
+  const blob = new Blob([content], { type: mime || 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function exportJson() {
+  const payload = state.items.map((item) => ({
+    name: item.name,
+    description: item.description || '',
+  }));
+  downloadFile('optimus-inventaris.json', JSON.stringify(payload, null, 2));
+}
+
+function csvCell(value) {
+  const text = String(value == null ? '' : value);
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function exportCsv() {
+  const lines = [['nama', 'deskripsi'].join(',')];
+  state.items.forEach((item) => {
+    lines.push([csvCell(item.name), csvCell(item.description || '')].join(','));
+  });
+  downloadFile('optimus-inventaris.csv', `${lines.join('\n')}\n`, 'text/csv');
+}
+
+function openExportDialog() {
+  const dlg = modal({
+    title: 'Ekspor inventaris',
+    body: h('div', {},
+      h('p.muted', {}, 'Pilih format berkas untuk diunduh.'),
+      h('div.stack', {},
+        h('button.btn', { type: 'button', on: { click: () => { exportJson(); dlg.close(); } } },
+          'Unduh JSON'),
+        h('button.btn', { type: 'button', on: { click: () => { exportCsv(); dlg.close(); } } },
+          'Unduh CSV'),
+      ),
+    ),
+    actions: [
+      h('button.btn.btn--primary', { type: 'button', on: { click: () => dlg.close() } }, 'Tutup'),
+    ],
+  });
+}
+
+/** Baca CSV sederhana: kolom dipisah koma, tanda kutip didukung. */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') { field += '"'; index += 1; } else if (char === '"') { quoted = false; } else { field += char; }
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === ',' || char === ';') {
+      row.push(field); field = '';
+    } else if (char === '\n') {
+      row.push(field); rows.push(row); row = []; field = '';
+    } else if (char !== '\r') {
+      field += char;
+    }
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+/** Impor barang dari berkas JSON atau CSV: nama + deskripsi per baris. */
+async function importFile(file) {
+  let entries = [];
+  const text = await file.text();
+  if (file.name.toLowerCase().endsWith('.json')) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      notify.err('Berkas JSON tidak bisa dibaca', 'Periksa format berkasnya.');
+      return;
+    }
+    const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : []);
+    entries = list
+      .map((entry) => ({
+        name: String((entry && entry.name) || '').trim(),
+        description: String((entry && entry.description) || '').trim(),
+      }))
+      .filter((entry) => entry.name);
+  } else {
+    const rows = parseCsv(text).filter((row) => row.some((cell) => cell.trim()));
+    if (rows.length && /^(nama|name)$/i.test(rows[0][0].trim())) rows.shift();
+    entries = rows
+      .map((row) => ({
+        name: String(row[0] || '').trim(),
+        description: String(row[1] || '').trim(),
+      }))
+      .filter((entry) => entry.name);
+  }
+
+  if (!entries.length) {
+    notify.err('Tidak ada barang di berkas itu', 'Pastikan ada kolom nama dan deskripsi.');
+    return;
+  }
+
+  let saved = 0;
+  for (const entry of entries) {
+    try {
+      await api.createItem({ name: entry.name, description: entry.description });
+      saved += 1;
+    } catch {
+      /* satu barang gagal tidak membatalkan sisanya */
+    }
+  }
+  await load();
+  notify.ok('Impor selesai', `${saved} dari ${entries.length} barang tersimpan.`);
 }
 
 function renderChips() {
@@ -438,11 +667,7 @@ function renderList() {
             type: 'button',
             on: {
               click: () => {
-                state.query = '';
-                state.filter = 'all';
-                state.contributor = 'all';
-                if (searchInput) searchInput.value = '';
-                paint();
+                resetFilters();
               },
             },
           }, 'Reset pencarian')
@@ -456,8 +681,10 @@ function renderList() {
 
 function paint() {
   renderContributorSelect();
+  renderCategorySelect();
   renderStats();
   renderChips();
+  renderFilterSummary();
   renderList();
 }
 
@@ -501,6 +728,19 @@ export function render() {
 
   page = h('section.page');
 
+  const importInput = h('input', {
+    type: 'file',
+    accept: '.json,.csv',
+    class: 'sr-only',
+    on: {
+      change: async () => {
+        const file = importInput.files && importInput.files[0];
+        importInput.value = '';
+        if (file) await importFile(file);
+      },
+    },
+  });
+
   const head = h('div.page-head', {},
     h('div.page-head__text', {},
       h('span.eyebrow', {}, 'Inventaris'),
@@ -511,6 +751,11 @@ export function render() {
         + 'dari tulisan Anda.'),
     ),
     h('div.page-head__actions', {},
+      h('button.btn', { type: 'button', on: { click: () => openExportDialog() } },
+        icon('download', { size: 16 }), 'Ekspor'),
+      h('button.btn', { type: 'button', on: { click: () => importInput.click() } },
+        icon('upload', { size: 16 }), 'Impor'),
+      importInput,
       h('button.btn.btn--primary', { type: 'button', on: { click: addItem } },
         icon('plus', { size: 16 }), 'Tambah barang'),
     ),
@@ -526,6 +771,7 @@ export function render() {
     on: {
       input: () => {
         state.query = searchInput.value;
+        renderFilterSummary();
         renderList();
       },
     },
@@ -559,17 +805,33 @@ export function render() {
     h('option', { value: 'all' }, 'Semua orang'),
   );
 
+  categorySelect = h('select.select', {
+    'aria-label': 'Saring berdasarkan kategori',
+    on: {
+      change: () => {
+        state.category = categorySelect.value;
+        renderFilterSummary();
+        renderList();
+      },
+    },
+  },
+    h('option', { value: 'all' }, 'Semua kategori'),
+  );
+
   const toolbar = h('div.toolbar', {},
     h('div.search', {}, icon('search', { size: 17 }), searchInput),
     chipsHost,
     contributorSelect,
+    categorySelect,
     sortSelect,
   );
+
+  filterSummary = h('div.filter-summary', { 'aria-live': 'polite' });
 
   countLabel = h('p.small.muted', { style: { margin: '14px 2px 8px' } }, 'Memuat inventaris…');
   listHost = h('div', { id: 'item-list' });
 
-  page.append(head, statsHost, toolbar, countLabel, listHost);
+  page.append(head, statsHost, toolbar, filterSummary, countLabel, listHost);
   return page;
 }
 
@@ -586,4 +848,6 @@ export function cleanup() {
   searchInput = null;
   sortSelect = null;
   contributorSelect = null;
+  categorySelect = null;
+  filterSummary = null;
 }

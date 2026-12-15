@@ -30,6 +30,11 @@ const TABLES = {
     required: ['token', 'user_id', 'expires_at'],
     unique: ['token'],
   },
+  inventory_events: {
+    columns: ['id', 'item_id', 'item_name', 'action', 'actor', 'created_at'],
+    required: ['id'],
+    unique: ['id'],
+  },
 };
 
 /** Embed: tabel sumber → { nama embed: kolom foreign key }. */
@@ -42,6 +47,7 @@ const rows = {
   inventory_items: [],
   app_users: [],
   app_sessions: [],
+  inventory_events: [],
 };
 
 export function reset() {

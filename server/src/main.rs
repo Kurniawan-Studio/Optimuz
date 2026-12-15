@@ -14,7 +14,7 @@ use chrono::{SecondsFormat, Utc};
 use config::Config;
 use error::ApiError;
 use optimus_engine::inventory::types::{
-    AnalyzeTextInput, InventoryItem, ItemWrite, StatusReport,
+    AnalyzeTextInput, InventoryItem, ItemEvent, ItemWrite, StatusReport,
 };
 use optimus_engine::inventory::{analyze_item, status_for};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,11 @@ fn today_iso() -> String {
 
 fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// Waktu dengan milidetik — dipakai riwayat supaya urutannya pasti.
+fn now_iso_ms() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -404,6 +409,30 @@ async fn list_items(
     Ok(Json(json!({ "items": items })))
 }
 
+/// Mencatat kejadian inventaris: siapa menambah, mengubah, atau menghapus.
+async fn log_event(
+    state: &AppState,
+    token: Option<&str>,
+    user: &User,
+    action: &str,
+    item_id: &str,
+    item_name: &str,
+) {
+    let event = ItemEvent {
+        id: uuid::Uuid::new_v4().to_string(),
+        item_id: item_id.to_string(),
+        item_name: item_name.to_string(),
+        action: action.to_string(),
+        actor: user.username.clone().unwrap_or_else(|| "Pengguna".to_string()),
+        created_at: now_iso_ms(),
+    };
+    // Riwayat bersifat pelengkap: kegagalan mencatat tidak boleh membatalkan
+    // aksi utama (tambah/ubah/hapus barang).
+    if let Err(error) = state.store.push_event(token, event).await {
+        tracing::warn!("gagal menyimpan riwayat: {:?}", error.message);
+    }
+}
+
 async fn create_item(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -433,6 +462,7 @@ async fn create_item(
     };
 
     let saved = state.store.create(token.as_deref(), item).await?;
+    log_event(&state, token.as_deref(), &user, "added", &saved.id, &saved.name).await;
     let saved = hydrate(saved, &state.cfg);
     Ok((StatusCode::CREATED, Json(json!({
         "item": saved,
@@ -467,6 +497,7 @@ async fn update_item(
     };
 
     let saved = state.store.update(&user, token.as_deref(), updated).await?;
+    log_event(&state, token.as_deref(), &user, "updated", &saved.id, &saved.name).await;
     let saved = hydrate(saved, &state.cfg);
     Ok(Json(json!({ "item": saved })))
 }
@@ -494,7 +525,18 @@ async fn delete_item(
         ));
     }
     state.store.delete(&user, token.as_deref(), &id).await?;
+    log_event(&state, token.as_deref(), &user, "deleted", &existing.id, &existing.name).await;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Riwayat inventaris bersama — bisa dilihat semua akun.
+async fn list_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (_user, token) = current_user(&state, &headers).await?;
+    let events = state.store.list_events(token.as_deref()).await?;
+    Ok(Json(json!({ "events": events })))
 }
 
 // ---------------------------------------------------------------------------
@@ -538,6 +580,7 @@ fn api_router(state: AppState) -> Router {
         .route("/auth/logout", post(auth_logout))
         .route("/items", get(list_items).post(create_item))
         .route("/items/{id}", axum::routing::patch(update_item).delete(delete_item))
+        .route("/events", get(list_events))
         .route("/preview", post(preview_dates))
         .fallback(|| async { ApiError::not_found("Endpoint API tidak ditemukan.") })
         .with_state(state)
@@ -675,8 +718,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_rule_is_owner_or_admin() {
-        let item: InventoryItem = serde_json::from_value(json!({
+    fn delete_rule_is_owner_or_admin() {        let item: InventoryItem = serde_json::from_value(json!({
             "id": "i1",
             "name": "Susu",
             "description": "2 liter",
@@ -792,6 +834,72 @@ mod tests {
             .unwrap();
         let listed = body_json(list).await;
         assert_eq!(listed["items"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn riwayat_mencatat_tambah_dan_hapus() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let app = build_router(test_state(root, tmp.path().to_path_buf()));
+
+        let create = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/items")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"Susu","description":"1 liter"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create.status(), StatusCode::CREATED);
+        let created = body_json(create).await;
+        let id = created["item"]["id"].as_str().unwrap().to_string();
+
+        let events = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/events")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(events.status(), StatusCode::OK);
+        let listed = body_json(events).await;
+        let rows = listed["events"].as_array().unwrap();
+        assert!(!rows.is_empty(), "riwayat mencatat penambahan");
+        assert_eq!(rows[0]["action"], "added");
+        assert_eq!(rows[0]["item_name"], "Susu");
+
+        let delete = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/items/{id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(delete.status(), StatusCode::OK);
+
+        let events = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/events")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let listed = body_json(events).await;
+        let rows = listed["events"].as_array().unwrap();
+        assert_eq!(rows[0]["action"], "deleted", "riwayat mencatat penghapusan");
     }
 
     #[tokio::test]

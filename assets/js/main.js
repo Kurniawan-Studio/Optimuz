@@ -21,6 +21,7 @@ import { initials } from './core/format.js';
 import * as inventory from './modules/inventory.js';
 import * as auth from './modules/auth.js';
 import * as profile from './modules/profile.js';
+import * as riwayat from './modules/riwayat.js';
 
 // ---------------------------------------------------------------------------
 // Boot overlay
@@ -56,7 +57,9 @@ function setBoot({ message, error = false, done = false, detail = '' }) {
 function updateAccount() {
   const box = $('#account');
   const profilLink = document.querySelector('.nav__link[data-route="profil"]');
+  const riwayatLink = document.querySelector('.nav__link[data-route="riwayat"]');
   if (profilLink) profilLink.hidden = !isSupabaseAuth();
+  if (riwayatLink) riwayatLink.hidden = !isSupabaseAuth();
   if (!box) return;
   if (app.user && isSupabaseAuth()) {
     box.hidden = false;
@@ -142,6 +145,13 @@ function registerRoutes() {
     render: () => profile.render(),
     onMount: () => profile.onMount(),
     cleanup: () => profile.cleanup(),
+  });
+
+  route('riwayat', {
+    title: 'Riwayat',
+    render: () => riwayat.render(),
+    onMount: () => riwayat.onMount(),
+    cleanup: () => riwayat.cleanup(),
   });
 }
 
