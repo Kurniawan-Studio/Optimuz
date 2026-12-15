@@ -15,7 +15,7 @@ const TABLES = {
   inventory_items: {
     columns: [
       'id', 'name', 'description', 'extracted_metadata', 'expiration_date',
-      'added_by', 'created_at', 'updated_at',
+      'added_by', 'estimated_value', 'created_at', 'updated_at',
     ],
     required: ['id', 'name'],
     unique: ['id'],

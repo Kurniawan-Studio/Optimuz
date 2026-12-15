@@ -175,6 +175,9 @@ pub struct InventoryItem {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+    /// Nilai taksiran barang ( Rupiah ), opsional — untuk menghitung kerugian.
+    #[serde(default)]
+    pub estimated_value: Option<f64>,
 }
 
 /// Satu kejadian pada inventaris bersama: siapa menambah, mengubah, atau
@@ -202,4 +205,7 @@ pub struct ItemWrite {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Nilai taksiran barang ( Rupiah ), opsional.
+    #[serde(default)]
+    pub estimated_value: Option<f64>,
 }

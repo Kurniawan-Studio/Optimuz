@@ -29,7 +29,9 @@ module.exports = handler({
     if (!existing) throw ApiError.notFound('Barang tidak ditemukan.');
 
     const body = await readBody(req);
-    const { name, description } = normalizeText(body);
+    const { name, description, estimated_value } = normalizeText(body);
+    // Nilai barang hanya berubah bila dikirim; kalau tidak, tetap yang lama.
+    const hasValue = Object.prototype.hasOwnProperty.call(body, 'estimated_value');
     const metadata = analyze(name, description, todayIso());
     const rows = await rest('PATCH', 'inventory_items', {
       query: { select: '*', id: `eq.${id}` },
@@ -38,6 +40,7 @@ module.exports = handler({
         description,
         expiration_date: metadata.expiration_date || null,
         extracted_metadata: metadata,
+        estimated_value: hasValue ? estimated_value : (existing.estimated_value ?? null),
         updated_at: nowIso(),
       },
     });

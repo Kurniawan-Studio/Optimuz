@@ -24,11 +24,14 @@ create table if not exists public.inventory_items (
   extracted_metadata jsonb not null default '{}'::jsonb,
   expiration_date date,
   added_by text,
+  estimated_value numeric,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 alter table public.inventory_items add column if not exists added_by text;
+-- Nilai taksiran barang ( Rupiah ), opsional — untuk menghitung kerugian UMKM.
+alter table public.inventory_items add column if not exists estimated_value numeric;
 
 create index if not exists inventory_items_created_idx
   on public.inventory_items (created_at desc);

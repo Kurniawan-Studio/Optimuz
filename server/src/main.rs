@@ -84,6 +84,17 @@ fn normalize_text(name: &str, description: &str) -> Result<(String, String), Api
     Ok((name.to_string(), description.to_string()))
 }
 
+/// Nilai barang opsional: angka rupiah, 0 sampai 1 miliar.
+fn clean_value(value: Option<f64>) -> Result<Option<f64>, ApiError> {
+    let Some(value) = value else { return Ok(None) };
+    if !value.is_finite() || value < 0.0 || value > 1_000_000_000.0 {
+        return Err(ApiError::bad_request(
+            "Nilai barang harus angka antara 0 dan 1.000.000.000.",
+        ));
+    }
+    Ok(Some(value.round()))
+}
+
 fn hydrate(mut item: InventoryItem, cfg: &Config) -> InventoryItem {
     let status: StatusReport = status_for(
         item.expiration_date.as_deref(),
@@ -440,6 +451,7 @@ async fn create_item(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let (user, token) = current_user(&state, &headers).await?;
     let (name, description) = normalize_text(&body.name, &body.description)?;
+    let estimated_value = clean_value(body.estimated_value)?;
     let today = today_iso();
 
     let metadata = analyze_item(&AnalyzeTextInput {
@@ -459,6 +471,7 @@ async fn create_item(
         status: None,
         created_at: now.clone(),
         updated_at: now,
+        estimated_value,
     };
 
     let saved = state.store.create(token.as_deref(), item).await?;
@@ -493,6 +506,11 @@ async fn update_item(
         expiration_date: metadata.expiration_date.clone(),
         extracted_metadata: metadata,
         updated_at: now_iso(),
+        // Nilai barang hanya berubah bila dikirim; kalau tidak, tetap yang lama.
+        estimated_value: match body.estimated_value {
+            Some(value) => clean_value(Some(value))?,
+            None => existing.estimated_value,
+        },
         ..existing
     };
 

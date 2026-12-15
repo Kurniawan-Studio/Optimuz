@@ -33,7 +33,7 @@ module.exports = handler({
   POST: async (req, res) => {
     const user = await requireUser(req);
     const body = await readBody(req);
-    const { name, description } = normalizeText(body);
+    const { name, description, estimated_value } = normalizeText(body);
     const metadata = analyze(name, description, todayIso());
     const now = nowIso();
     const draft = {
@@ -43,6 +43,7 @@ module.exports = handler({
       added_by: user.username || null,
       expiration_date: metadata.expiration_date || null,
       extracted_metadata: metadata,
+      estimated_value,
       created_at: now,
       updated_at: now,
     };

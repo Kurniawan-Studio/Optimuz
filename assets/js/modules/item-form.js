@@ -1,9 +1,9 @@
 /**
  * Add / edit item dialog.
  *
- * The form deliberately asks for only two things: a name and a description.
- * The Rust engine previews dates locally while typing; the server performs the
- * real extraction and validation before storing anything.
+ * The form asks for a name, a description, and an optional price. The Rust
+ * engine previews dates locally while typing; the server performs the real
+ * extraction and validation before storing anything.
  */
 
 import { h } from '../ui/dom.js';
@@ -27,6 +27,7 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
 
   const nameId = `item-name-${Date.now()}`;
   const descId = `item-desc-${Date.now()}`;
+  const valueId = `item-value-${Date.now()}`;
   const errorLine = h('p.field__error', { role: 'alert' });
 
   const nameInput = h('input.input', {
@@ -47,6 +48,21 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
     maxlength: '4000',
   });
   descInput.value = item ? item.description : '';
+
+  const valueInput = h('input.input', {
+    id: valueId,
+    name: 'estimated_value',
+    type: 'number',
+    inputmode: 'numeric',
+    min: '0',
+    max: '1000000000',
+    step: '1000',
+    placeholder: 'opsional, contoh 18000',
+    autocomplete: 'off',
+  });
+  if (item && item.estimated_value !== null && item.estimated_value !== undefined) {
+    valueInput.value = String(item.estimated_value);
+  }
 
   const preview = h('div.preview', { 'aria-live': 'polite' });
 
@@ -122,6 +138,7 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
 
     const name = nameInput.value.trim();
     const description = descInput.value.trim();
+    const rawValue = valueInput.value.trim();
     errorLine.textContent = '';
 
     if (!name) {
@@ -134,12 +151,21 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
       nameInput.focus();
       return;
     }
+    let estimated_value = null;
+    if (rawValue) {
+      estimated_value = Number(rawValue);
+      if (!Number.isFinite(estimated_value) || estimated_value < 0 || estimated_value > 1_000_000_000) {
+        errorLine.textContent = 'Nilai barang harus angka antara 0 dan 1.000.000.000.';
+        valueInput.focus();
+        return;
+      }
+    }
 
     setBusy(true);
     try {
       const payload = editing
-        ? await api.updateItem(item.id, { name, description })
-        : await api.createItem({ name, description });
+        ? await api.updateItem(item.id, { name, description, estimated_value })
+        : await api.createItem({ name, description, estimated_value });
       const saved = payload && payload.item ? payload.item : null;
       notify.ok(
         editing ? 'Barang diperbarui' : 'Barang ditambahkan',
@@ -173,6 +199,11 @@ export function openItemForm({ item = null, onSaved = null } = {}) {
       h('p.field__hint', {},
         'Sertakan tanggal, jumlah, lokasi, atau nomor seri bila ada. '
         + 'Tanggal hanya muncul bila Anda menuliskannya.'),
+    ),
+    h('div.field', {},
+      h('label.field__label', { for: valueId }, 'Nilai barang (Rp)'),
+      valueInput,
+      h('p.field__hint', {}, 'Opsional — dipakai menghitung berapa kerugian kalau barang terbuang.'),
     ),
     preview,
     errorLine,

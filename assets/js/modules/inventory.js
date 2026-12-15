@@ -9,7 +9,7 @@ import { modal, confirmDialog, notify } from '../ui/overlay.js';
 import { api } from '../core/api.js';
 import { app, requiresLogin } from '../core/app.js';
 import {
-  formatDate, formatDateLong, formatQuantity, plural,
+  formatDate, formatDateLong, formatMoney, formatQuantity, plural,
 } from '../core/format.js';
 import { openItemForm } from './item-form.js';
 
@@ -160,6 +160,12 @@ function contributorCard(count) {
   );
 }
 
+/** Nilai barang: total inventaris dan berapa yang sudah jadi kerugian. */
+function valueOf(item) {
+  const value = Number(item && item.estimated_value);
+  return Number.isFinite(value) ? value : 0;
+}
+
 function renderStats() {
   if (!statsHost) return;
   const total = state.items.length;
@@ -168,6 +174,10 @@ function renderStats() {
   const undated = state.items.filter((item) => statusOf(item) === 'no_expiry').length;
   const risk = state.items.find((item) => item.status && item.status.risk_days);
   const riskDays = risk ? risk.status.risk_days : 7;
+  const totalValue = state.items.reduce((sum, item) => sum + valueOf(item), 0);
+  const lossValue = state.items
+    .filter(isAttention)
+    .reduce((sum, item) => sum + valueOf(item), 0);
 
   clear(statsHost);
   statsHost.append(
@@ -176,6 +186,16 @@ function renderStats() {
     statCard('attention', 'Segera', attention, `Dalam ${riskDays} hari`, 'warn'),
     statCard('expired', 'Kedaluwarsa', expired, 'Sudah lewat', 'err'),
     statCard('undated', 'Tanpa tanggal', undated, 'Tidak dipaksakan', 'muted'),
+    h('div.stat.stat--info', {},
+      h('span.stat__label', {}, 'Nilai inventaris'),
+      h('span.stat__value', {}, formatMoney(totalValue) || '—'),
+      h('span.stat__hint', {}, 'total nilai barang tercatat'),
+    ),
+    h('div.stat.stat--info', {},
+      h('span.stat__label', {}, 'Potensi kerugian'),
+      h('span.stat__value', {}, formatMoney(lossValue) || '—'),
+      h('span.stat__hint', {}, 'nilai barang segera & kedaluwarsa'),
+    ),
   );
 }
 
@@ -288,6 +308,7 @@ function exportJson() {
   const payload = state.items.map((item) => ({
     name: item.name,
     description: item.description || '',
+    estimated_value: item.estimated_value ?? null,
   }));
   downloadFile('optimus-inventaris.json', JSON.stringify(payload, null, 2));
 }
@@ -298,9 +319,13 @@ function csvCell(value) {
 }
 
 function exportCsv() {
-  const lines = [['nama', 'deskripsi'].join(',')];
+  const lines = [['nama', 'deskripsi', 'nilai'].join(',')];
   state.items.forEach((item) => {
-    lines.push([csvCell(item.name), csvCell(item.description || '')].join(','));
+    lines.push([
+      csvCell(item.name),
+      csvCell(item.description || ''),
+      csvCell(item.estimated_value ?? ''),
+    ].join(','));
   });
   downloadFile('optimus-inventaris.csv', `${lines.join('\n')}\n`, 'text/csv');
 }
@@ -364,6 +389,9 @@ async function importFile(file) {
       .map((entry) => ({
         name: String((entry && entry.name) || '').trim(),
         description: String((entry && entry.description) || '').trim(),
+        estimated_value: entry && entry.estimated_value !== undefined && entry.estimated_value !== null
+          ? Number(entry.estimated_value)
+          : null,
       }))
       .filter((entry) => entry.name);
   } else {
@@ -373,6 +401,7 @@ async function importFile(file) {
       .map((row) => ({
         name: String(row[0] || '').trim(),
         description: String(row[1] || '').trim(),
+        estimated_value: row[2] && String(row[2]).trim() ? Number(String(row[2]).replace(/[^\d.-]/g, '')) : null,
       }))
       .filter((entry) => entry.name);
   }
@@ -385,7 +414,11 @@ async function importFile(file) {
   let saved = 0;
   for (const entry of entries) {
     try {
-      await api.createItem({ name: entry.name, description: entry.description });
+      await api.createItem({
+        name: entry.name,
+        description: entry.description,
+        estimated_value: Number.isFinite(entry.estimated_value) ? entry.estimated_value : null,
+      });
       saved += 1;
     } catch {
       /* satu barang gagal tidak membatalkan sisanya */
@@ -426,6 +459,7 @@ function itemMeta(item) {
     parts.push(`Tanggal belum jelas: ${formatDate(meta.ambiguous_dates[0])}`);
   }
   if (item.added_by) parts.push(`Ditambahkan oleh ${item.added_by}`);
+  if (item.estimated_value) parts.push(formatMoney(item.estimated_value));
   return parts;
 }
 
@@ -446,6 +480,7 @@ function openDetail(item) {
 
   const cells = [
     ['Kedaluwarsa', expiryCell],
+    ['Nilai barang', formatMoney(item.estimated_value) || 'Tidak dicatat'],
     ['Jumlah', formatQuantity(meta.quantity, meta.unit) || 'Tidak disebutkan'],
     ['Kategori', meta.category || 'Tidak disebutkan'],
     ['Lokasi', meta.storage_location || 'Tidak disebutkan'],

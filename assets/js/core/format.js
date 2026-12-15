@@ -43,6 +43,16 @@ export function initials(email) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : local.slice(0, 2)).toUpperCase();
 }
 
+/** Nilai rupiah: `18000` -> `Rp18.000`. */
+export function formatMoney(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '';
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(Number(value));
+}
+
 export function plural(count, one, many) {
   return `${count} ${count === 1 ? one : many}`;
 }

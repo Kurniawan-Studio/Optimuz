@@ -313,6 +313,7 @@ impl SupabaseStore {
                 "added_by": item.added_by,
                 "extracted_metadata": item.extracted_metadata,
                 "expiration_date": item.expiration_date,
+                "estimated_value": item.estimated_value,
                 "created_at": item.created_at,
                 "updated_at": item.updated_at,
             }),
@@ -339,6 +340,7 @@ impl SupabaseStore {
             "description": item.description,
             "extracted_metadata": item.extracted_metadata,
             "expiration_date": item.expiration_date,
+            "estimated_value": item.estimated_value,
             "updated_at": item.updated_at,
         });
         let response = self

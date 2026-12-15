@@ -430,13 +430,33 @@ test('rute masuk dialihkan saat mode lokal', async ({ page }) => {
 
 suite('Tambah barang');
 
-test('form utama hanya meminta nama dan deskripsi', async ({ page }) => {
+test('form utama meminta nama, deskripsi, dan nilai opsional', async ({ page }) => {
   await addButton(page);
-  is(await page.$$eval('.modal input', (nodes) => nodes.length), 1, 'satu input');
+  is(await page.$$eval('.modal input', (nodes) => nodes.length), 2, 'dua input (nama dan nilai)');
   is(await page.$$eval('.modal textarea', (nodes) => nodes.length), 1, 'satu textarea');
   is(await page.$$eval('.modal input[type="date"]', (nodes) => nodes.length), 0, 'tidak ada input tanggal manual');
+  is(
+    await page.$$eval('.modal input[type="number"]', (nodes) => nodes.length),
+    1,
+    'nilai barang boleh dikosongkan',
+  );
   await assertNoJargon(page, 'form tambah');
   await closeModal(page);
+});
+
+test('nilai barang tersimpan dan dihitung jadi kerugian', async ({ page }) => {
+  await addButton(page);
+  await fillItem(page, 'Susu Mahal', `kedaluwarsa ${longDate(isoOffset(-2))}`);
+  await page.type('.modal input[name="estimated_value"]', '25000');
+  await saveItem(page, 'Susu Mahal');
+  const text = await page.$eval('.item', (node) => node.textContent);
+  includes(text, '25.000', 'nilai barang tampil di daftar');
+
+  const stats = await page.$$eval('.stat', (nodes) => nodes.map((node) => node.textContent));
+  ok(
+    stats.some((entry) => entry.includes('Potensi kerugian') && entry.includes('25.000')),
+    'statistik potensi kerugian menghitung nilai barang',
+  );
 });
 
 test('pratinjau mesin Rust menampilkan tanggal yang ditulis', async ({ page }) => {

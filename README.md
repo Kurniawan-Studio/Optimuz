@@ -43,6 +43,9 @@ artinya tidak jelas, tanggal itu ditandai *belum dikonfirmasi*, bukan ditebak.
   bersamaan; filter aktif selalu ditampilkan ringkas.
 - **Ekspor dan impor** — unduh daftar barang sebagai JSON atau CSV, dan impor
   kembali dari berkas (nama + deskripsi per baris).
+- **Nilai barang opsional** — isi harga/Rp per barang; aplikasi menghitung
+  **total nilai inventaris** dan **potensi kerugian** (barang segera +
+  kedaluwarsa), supaya UMKM tahu berapa rupiah yang berisiko terbuang.
 - **Tambah barang** hanya dengan nama + deskripsi.
 - **Analisis deterministik** untuk tanggal kedaluwarsa, tanggal beli, garansi,
   jumlah, satuan, kategori, lokasi, kondisi, warna, bahan, model, nomor seri,
